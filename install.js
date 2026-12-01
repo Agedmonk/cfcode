@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011600"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011606"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1485,49 +1485,8 @@ async function saveAccountsList(env, accounts) {
 }
 
 async function handleGetAccounts(env) {
-  try {
-    // 先直接读取并校验 KV 原始数据，避免 getStoredData() 将读取/解析异常
-    // 静默转换为空列表，导致常用部署页面误以为没有服务器。
-    if (!env || !env.KV || typeof env.KV.get !== "function") {
-      throw new Error("未检测到 KV 绑定，请检查 Worker 的 KV Namespace 绑定名称是否为 KV");
-    }
-    const raw = await env.KV.get(ACCOUNTS_KEY);
-    if (!raw) {
-      return new Response(JSON.stringify({
-        success: true, accounts: [], workerProjects: [], pageProjects: [],
-        projectGroups: [], defaultPrefix: "", prefixes: []
-      }), { headers: { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "no-store" } });
-    }
-
-    let parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch (e) {
-      throw new Error(`KV 中的 ${ACCOUNTS_KEY} 数据不是有效 JSON：${e.message}`);
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error(`KV 中的 ${ACCOUNTS_KEY} 数据结构不正确`);
-    }
-    if (parsed.accounts !== undefined && !Array.isArray(parsed.accounts)) {
-      throw new Error("KV 数据中的 accounts 不是数组，无法加载服务器列表");
-    }
-    if (Array.isArray(parsed.accounts) && parsed.accounts.some(a => !a || typeof a !== "object" || Array.isArray(a))) {
-      throw new Error("KV 数据中的服务器组记录存在空值或无效结构");
-    }
-
-    const data = await getStoredData(env);
-    if (Array.isArray(parsed.accounts) && parsed.accounts.length > 0 && (!Array.isArray(data.accounts) || data.accounts.length === 0)) {
-      throw new Error("KV 中存在服务器组，但读取/规范化后结果为空。为防止误判或覆盖数据，已停止返回空列表。");
-    }
-    return new Response(JSON.stringify({ success: true, ...data }), {
-      headers: { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "no-store" }
-    });
-  } catch (e) {
-    return new Response(JSON.stringify({ success: false, error: `读取服务器列表失败：${e.message}` }), {
-      status: 500,
-      headers: { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "no-store" }
-    });
-  }
+  const data = await getStoredData(env);
+  return new Response(JSON.stringify({ success: true, ...data }), { headers: { "Content-Type": "application/json" } });
 }
 
 async function handleSaveConfig(request, env) {
@@ -2238,29 +2197,14 @@ function getDashboardPage() {
     let allProjectGroups = [];
 
     async function loadAccounts() {
-      const container = document.getElementById('accountList');
-      container.innerHTML = '<p style="text-align:center;color:#64748b;font-size:13px;margin:20px 0;">正在加载服务器列表...</p>';
-      try {
-        const res = await fetch('/api/accounts', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
-        const rawText = await res.text();
-        let data;
-        try { data = JSON.parse(rawText); }
-        catch (e) { throw new Error('服务器返回的不是有效 JSON（HTTP ' + res.status + '）'); }
-        if (!res.ok || !data || data.success !== true) {
-          throw new Error((data && data.error) ? data.error : ('读取服务器列表失败（HTTP ' + res.status + '）'));
-        }
-        allAccounts = Array.isArray(data.accounts) ? data.accounts : [];
-        allWorkerProjects = Array.isArray(data.workerProjects) ? data.workerProjects : [];
-        allPageProjects = Array.isArray(data.pageProjects) ? data.pageProjects : [];
+      const res = await fetch('/api/accounts');
+      const data = await res.json();
+      if (data.success) {
+        allAccounts = data.accounts || [];
+        allWorkerProjects = data.workerProjects || [];
+        allPageProjects = data.pageProjects || [];
         allProjectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
         renderAccounts();
-      } catch (err) {
-        console.error('[常用部署] 加载服务器列表失败:', err);
-        container.innerHTML = '<div style="padding:16px;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13px;line-height:1.7;">' +
-          '<b>服务器列表加载失败</b><div style="margin-top:5px;word-break:break-word;">' + escapeHtml(err.message || String(err)) + '</div>' +
-          '<button type="button" id="btnReloadAccounts" style="margin-top:10px;padding:7px 14px;border:0;border-radius:6px;background:#2563eb;color:#fff;cursor:pointer;">重新加载</button></div>';
-        const retry = document.getElementById('btnReloadAccounts');
-        if (retry) retry.addEventListener('click', loadAccounts);
       }
     }
     function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
@@ -3130,8 +3074,8 @@ function getAccountsPage() {
       <div class="form-group"><label id="pUrlLabel">代码源 / ZIP 地址</label><input type="text" id="pCodeUrl" placeholder="留空使用默认源，或填写相对路径/完整URL"></div>
 
       <div class="form-group" id="pSubdomainWrap">
-        <label>自定义子域名（可选，Worker / Pages 均生效）</label>
-        <input type="text" id="pSubdomain" placeholder="例如：abc（部署时自动拼接为 abc.该组部署域名）">
+        <label>自定义子域名（可选，仅 Worker 生效）</label>
+        <input type="text" id="pSubdomain" placeholder="例如：api（部署时自动拼接为 api.该组部署域名）">
       </div>
 
       <div class="form-group" style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; background:#fafbfc;">
@@ -4555,8 +4499,7 @@ function getAccountsPage() {
       const isWorker = type === 'worker';
       document.getElementById('projModalTitle').textContent = (projId ? '编辑 ' : '新增 ') + (isWorker ? 'Worker 项目' : 'Pages 项目');
       document.getElementById('pUrlLabel').textContent = isWorker ? '代码源地址 (JS URL 或相对路径)' : 'ZIP 文件地址 (ZIP URL 或相对路径)';
-      // Worker 与 Pages 项目均支持自定义子域名，最终域名由项目子域名 + 服务器组部署域名组成。
-      document.getElementById('pSubdomainWrap').style.display = 'block';
+      document.getElementById('pSubdomainWrap').style.display = isWorker ? 'block' : 'none';
       document.getElementById('projKvList').innerHTML = '';
       document.getElementById('projEnvList').innerHTML = '';
 
@@ -4672,8 +4615,9 @@ function getAccountsPage() {
         envs,
         show: document.getElementById('pShow').checked
       };
-      // Worker 与 Pages 统一保存项目自定义子域名，供部署时拼接完整域名使用。
-      itemObj.subdomain = document.getElementById('pSubdomain').value.trim();
+      if (isWorker) {
+        itemObj.subdomain = document.getElementById('pSubdomain').value.trim();
+      }
 
       const targetList = isWorker ? workerProjects : pageProjects;
       if (editingProjId) {
