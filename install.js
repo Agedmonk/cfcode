@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011430"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011441"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1412,44 +1412,34 @@ async function handleSaveGlobalProjects(request, env) {
 async function handlePostAccount(request, env) {
   try {
     const body = await request.json();
-    const newId = String(body?.identifier || "").trim();
-    const origId = String(body?.originalIdentifier || "").trim();
-    if (!newId) {
+    if (!body?.identifier) {
       return new Response(JSON.stringify({ success: false, error: "标识必填" }), {
         status: 400,
         headers: { "Content-Type": "application/json" }
       });
     }
 
-    body.identifier = newId;
-    delete body.originalIdentifier;
+    const prevIdentifier = typeof body.previousIdentifier === "string" ? body.previousIdentifier.trim() : "";
+    delete body.previousIdentifier;
     body.cfDomain = body.cfDomain === true;
 
     const data = await getStoredData(env);
-    data.accounts = Array.isArray(data.accounts) ? data.accounts : [];
+    const newIdx = data.accounts.findIndex(a => a.identifier === body.identifier);
+    const oldIdx = prevIdentifier && prevIdentifier !== body.identifier
+      ? data.accounts.findIndex(a => a.identifier === prevIdentifier)
+      : -1;
 
-    // 若发生重命名，检查新标识是否已占用其他条目
-    if (origId && origId !== newId) {
-      const conflictIdx = data.accounts.findIndex(a => a.identifier === newId && a.identifier !== origId);
-      if (conflictIdx >= 0) {
-        return new Response(JSON.stringify({ success: false, error: "新标识已存在，请使用其他名称" }), {
-          status: 409,
-          headers: { "Content-Type": "application/json" }
-        });
+    if (oldIdx >= 0) {
+      if (newIdx >= 0 && newIdx !== oldIdx) {
+        data.accounts[newIdx] = body;
+        data.accounts.splice(oldIdx, 1);
+      } else {
+        data.accounts[oldIdx] = body;
       }
-    }
-
-    const origIdx = origId ? data.accounts.findIndex(a => a.identifier === origId) : -1;
-    if (origIdx >= 0) {
-      // 若目标新标识恰好已存在其他位置，先移除多余重复项
-      const dupIdx = data.accounts.findIndex((a, i) => i !== origIdx && a.identifier === newId);
-      if (dupIdx >= 0) data.accounts.splice(dupIdx, 1);
-      const finalIdx = data.accounts.findIndex(a => a.identifier === origId);
-      data.accounts[finalIdx] = body;
+    } else if (newIdx >= 0) {
+      data.accounts[newIdx] = body;
     } else {
-      const idx = data.accounts.findIndex(a => a.identifier === newId);
-      if (idx >= 0) data.accounts[idx] = body;
-      else data.accounts.push(body);
+      data.accounts.push(body);
     }
 
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
@@ -4880,9 +4870,7 @@ function getAccountsPage() {
       });
 
       const payload = {
-        identifier,
-        originalIdentifier: editingIdentifier || "",
-        description,
+        identifier, previousIdentifier: editingIdentifier || "", description,
         cfEmail, cfPassword, emailPassword,
         accountId, apiKey, token,
         apiTokens,
@@ -4896,19 +4884,13 @@ function getAccountsPage() {
         attachedPages: Array.from(pSet)
       };
 
-      const data = await (await fetch('/api/accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      })).json();
+      const data = await (await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })).json();
       if (data.success) {
-        editingIdentifier = identifier;
         document.getElementById('editModal').classList.remove('active');
         setZoneExpanded('zone1Body', true);
         loadAccounts();
-      } else {
-        alert(data.error || '保存失败');
-      });
+      } else alert('保存失败');
+    });
 
     /* 第二区 & 第三区：全局项目新增/编辑弹窗 */
     function getCurrentBoundGroupIdsForModal() {
