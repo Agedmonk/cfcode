@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011259"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011453"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1412,15 +1412,57 @@ async function handleSaveGlobalProjects(request, env) {
 async function handlePostAccount(request, env) {
   try {
     const body = await request.json();
-    if (!body?.identifier) return new Response(JSON.stringify({ success: false, error: "标识必填" }), { status: 400 });
+    const newIdentifier = String(body?.identifier || "").trim();
+    const originalIdentifier = String(body?.originalIdentifier || "").trim();
+    if (!newIdentifier) {
+      return new Response(JSON.stringify({ success: false, error: "标识必填" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+
+    // originalIdentifier 仅用于定位被编辑的旧记录，不写入账户数据。
+    body.identifier = newIdentifier;
+    delete body.originalIdentifier;
     body.cfDomain = body.cfDomain === true;
+
     const data = await getStoredData(env);
-    const idx = data.accounts.findIndex(a => a.identifier === body.identifier);
-    if (idx >= 0) data.accounts[idx] = body; else data.accounts.push(body);
+    const newIdx = data.accounts.findIndex(a => a.identifier === newIdentifier);
+
+    if (originalIdentifier) {
+      // 编辑模式：始终按旧标识定位，允许在此基础上修改标识名称。
+      const oldIdx = data.accounts.findIndex(a => a.identifier === originalIdentifier);
+      if (oldIdx < 0) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: `原服务器组「${originalIdentifier}」已不存在，请刷新页面后重试。`
+        }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+
+      // 新标识若已被其他服务器组占用，不覆盖其他记录。
+      if (newIdx >= 0 && newIdx !== oldIdx) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: `服务器标识「${newIdentifier}」已被其他服务器组使用。`
+        }), { status: 409, headers: { "Content-Type": "application/json" } });
+      }
+
+      data.accounts[oldIdx] = body;
+    } else {
+      // 新增模式：保持原有行为，同标识时更新，不存在时新增。
+      if (newIdx >= 0) data.accounts[newIdx] = body;
+      else data.accounts.push(body);
+    }
+
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
-    return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ success: true }), {
+      headers: { "Content-Type": "application/json" }
+    });
   } catch (e) {
-    return new Response(JSON.stringify({ success: false }), { status: 500 });
+    return new Response(JSON.stringify({ success: false, error: e.message || "保存服务器组失败" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
+    });
   }
 }
 
@@ -4842,6 +4884,8 @@ function getAccountsPage() {
       });
 
       const payload = {
+        // 编辑时携带旧标识，后端据此原位更新；新增时为空。
+        originalIdentifier: editingIdentifier || '',
         identifier, description,
         cfEmail, cfPassword, emailPassword,
         accountId, apiKey, token,
@@ -4861,7 +4905,7 @@ function getAccountsPage() {
         document.getElementById('editModal').classList.remove('active');
         setZoneExpanded('zone1Body', true);
         loadAccounts();
-      } else alert('保存失败');
+      } else alert(data.error || '保存失败');
     });
 
     /* 第二区 & 第三区：全局项目新增/编辑弹窗 */
