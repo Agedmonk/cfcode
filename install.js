@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011641"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011650"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4028,15 +4028,14 @@ function getAccountsPage() {
       const div = document.createElement('div');
       div.className = 'kv-row-item';
       div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML = `
-        <input type="text" class="k-bind" placeholder="KV变量(如KV)" value="${escapeHtml(binding)}" style="flex:2; padding:6px; font-size:12px;">
-        <input type="text" class="k-repo" placeholder="KV仓库名" value="${escapeHtml(name)}" style="flex:3; padding:6px; font-size:12px;">
-        <select class="k-act" style="flex:1; padding:6px; font-size:12px;">
-          <option value="keep" ${action === 'keep' ? 'selected' : ''}>保留</option>
-          <option value="clear" ${action === 'clear' ? 'selected' : ''}>清空</option>
-        </select>
-        <span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
-      `;
+      div.innerHTML =
+        '<input type="text" class="k-bind" placeholder="KV变量(如KV)" value="' + escapeHtml(binding) + '" style="flex:2; padding:6px; font-size:12px;">' +
+        '<input type="text" class="k-repo" placeholder="KV仓库名" value="' + escapeHtml(name) + '" style="flex:3; padding:6px; font-size:12px;">' +
+        '<select class="k-act" style="flex:1; padding:6px; font-size:12px;">' +
+          '<option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>保留</option>' +
+          '<option value="clear" ' + (action === 'clear' ? 'selected' : '') + '>清空</option>' +
+        '</select>' +
+        '<span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
       div.querySelector('.r-kv').addEventListener('click', () => div.remove());
       document.getElementById('projKvList').appendChild(div);
     }
@@ -4049,29 +4048,16 @@ function getAccountsPage() {
       const div = document.createElement('div');
       div.className = 'env-row-item';
       div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML = `
-        <input type="text" class="e-name" placeholder="变量名" value="${escapeHtml(name)}" style="flex:2; padding:6px; font-size:12px;">
-        <input type="text" class="e-val" placeholder="变量值" value="${escapeHtml(value)}" style="flex:3; padding:6px; font-size:12px;">
-        <select class="e-act" style="flex:1; padding:6px; font-size:12px;">
-          <option value="keep" ${action === 'keep' ? 'selected' : ''}>保留</option>
-          <option value="replace" ${action === 'replace' ? 'selected' : ''}>替换</option>
-        </select>
-        <span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
-      `;
+      div.innerHTML =
+        '<input type="text" class="e-name" placeholder="变量名" value="' + escapeHtml(name) + '" style="flex:2; padding:6px; font-size:12px;">' +
+        '<input type="text" class="e-val" placeholder="变量值" value="' + escapeHtml(value) + '" style="flex:3; padding:6px; font-size:12px;">' +
+        '<select class="e-act" style="flex:1; padding:6px; font-size:12px;">' +
+          '<option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>保留</option>' +
+          '<option value="replace" ' + (action === 'replace' ? 'selected' : '') + '>替换</option>' +
+        '</select>' +
+        '<span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
       div.querySelector('.r-env').addEventListener('click', () => div.remove());
       document.getElementById(containerId).appendChild(div);
-    }
-    document.getElementById('btnAddAccEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('accEnvList'); });
-    document.getElementById('btnAddProjEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('projEnvList'); });
-
-    function syncAttachGroupCheckboxes() {
-      document.querySelectorAll('#attachGroupBox .att-grp-block').forEach(block => {
-        const grpCb = block.querySelector('.att-grp-cb');
-        const itemCbs = Array.from(block.querySelectorAll('.att-grp-item-cb'));
-        if (grpCb && itemCbs.length > 0) {
-          grpCb.checked = itemCbs.every(c => c.checked);
-        }
-      });
     }
 
     function renderAttachGroupBox(selectedWorkers = [], selectedPages = []) {
