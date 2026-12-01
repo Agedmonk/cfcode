@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011606"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011609"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -369,45 +369,29 @@ async function fetchWorkerBoundCustomDomains(accountId, headers, workerName, log
     .map(d => `https://${String(d.hostname).toLowerCase()}`);
 }
 
-async function fetchPagesDomainRecords(accountId, headers, projectName, log = () => {}) {
-  // Pages 项目域名列表用于判断当前项目是否已经绑定目标完整主机名。
-  // 查询失败必须与“当前项目没有域名”区分，避免重复 POST。
+async function fetchPagesBoundCustomDomains(accountId, headers, projectName, fallbackDomains = []) {
   try {
     const res = await fetchWithTimeout(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/domains`,
       { headers },
       12000
     );
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.success || !Array.isArray(data.result)) {
-      const detail = data && data.errors ? JSON.stringify(data.errors) : `HTTP ${res.status}`;
-      log(`[警告] 查询 Pages [${projectName}] 自定义域名失败: ${detail}`);
-      return { ok: false, records: [] };
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && Array.isArray(data.result)) {
+        const list = data.result
+          .map(d => (typeof d === "string" ? d : d.name))
+          .filter(name => name && !name.endsWith(".pages.dev"))
+          .map(name => (name.startsWith("http") ? name : `https://${name}`));
+        if (list.length > 0) return list;
+      }
     }
-    const records = data.result
-      .map(d => typeof d === 'string' ? { name: d } : d)
-      .filter(d => d && d.name)
-      .map(d => ({ ...d, name: String(d.name).trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').replace(/\.$/, '').toLowerCase() }));
-    return { ok: true, records };
-  } catch (err) {
-    log(`[警告] 查询 Pages [${projectName}] 自定义域名异常: ${err.message}`);
-    return { ok: false, records: [] };
-  }
-}
+  } catch {}
 
-async function fetchPagesBoundCustomDomains(accountId, headers, projectName, fallbackDomains = []) {
-  const lookup = await fetchPagesDomainRecords(accountId, headers, projectName);
-  if (lookup.ok) {
-    return lookup.records
-      .map(d => d.name)
-      .filter(name => name && !name.endsWith('.pages.dev'))
-      .map(name => `https://${name}`);
-  }
   if (Array.isArray(fallbackDomains) && fallbackDomains.length > 0) {
     return fallbackDomains
-      .map(name => String(name || '').trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').toLowerCase())
-      .filter(name => name && !name.endsWith('.pages.dev'))
-      .map(name => `https://${name}`);
+      .filter(name => name && !name.endsWith(".pages.dev"))
+      .map(name => (name.startsWith("http") ? name : `https://${name}`));
   }
   return [];
 }
@@ -1162,61 +1146,27 @@ async function deployPagesCore(accountId, apiToken, kvName, projectName, zipUrl,
       .map(s => s.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase())
       .filter(h => h && h.includes('.'));
 
-    const confirmedPagesDomains = new Set();
     for (const host of domainCandidates) {
-      const cleanHost = String(host || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/\.$/, '').toLowerCase();
-      if (!cleanHost || !cleanHost.includes('.')) {
-        log(`[警告] Pages 自定义域名格式无效 (${host})，跳过绑定`);
-        continue;
-      }
-
-      log(`[附加] 检查 Pages [${projectName}] 自定义域: ${cleanHost}...`);
-      const lookup = await fetchPagesDomainRecords(accountId, headers, projectName, log);
-      if (!lookup.ok) {
-        log(`[跳过] 无法确认 Pages [${projectName}] 是否已绑定 ${cleanHost}，为避免重复绑定，本次不执行新增操作`);
-        continue;
-      }
-
-      const alreadyBound = lookup.records.some(d => d.name === cleanHost);
-      if (alreadyBound) {
-        log(`[跳过] Pages [${projectName}] 已绑定目标域名，无需重复绑定: https://${cleanHost}`);
-        confirmedPagesDomains.add(cleanHost);
-        continue;
-      }
-
-      log(`[附加] Pages [${projectName}] 尚未绑定 ${cleanHost}，正在新增...`);
+      log(`[附加] 正在为 Pages [${projectName}] 绑定自定义域: ${host}...`);
       try {
         const dRes = await fetchWithTimeout(
           `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/domains`,
-          { method: "POST", headers, body: JSON.stringify({ name: cleanHost }) },
+          { method: "POST", headers, body: JSON.stringify({ name: host }) },
           15000
         );
-        const dData = await dRes.json().catch(() => null);
-        if (dRes.ok && dData && dData.success) {
-          log(`[成功] Pages 自定义域绑定请求成功: https://${cleanHost}`);
-          confirmedPagesDomains.add(cleanHost);
+        const dData = await dRes.json();
+        if (dData.success) {
+          log(`[成功] Pages 自定义域已绑定: https://${host}`);
         } else {
-          log(`[警告] Pages 自定义域绑定失败 (${cleanHost}): ${JSON.stringify(dData && dData.errors ? dData.errors : dData || { status: dRes.status })}`);
-          // POST 返回异常时重新查询；只有查询确认后才将其显示为已绑定。
-          const verify = await fetchPagesDomainRecords(accountId, headers, projectName, log);
-          if (verify.ok && verify.records.some(d => d.name === cleanHost)) {
-            log(`[确认] Pages [${projectName}] 实际已存在该域名绑定: ${cleanHost}`);
-            confirmedPagesDomains.add(cleanHost);
-          }
+          log(`[警告] Pages 自定义域绑定提示 (${host}): ${JSON.stringify(dData.errors)}`);
         }
       } catch (dErr) {
-        log(`[警告] Pages 自定义域绑定异常 (${cleanHost}): ${dErr.message}`);
-        const verify = await fetchPagesDomainRecords(accountId, headers, projectName, log);
-        if (verify.ok && verify.records.some(d => d.name === cleanHost)) {
-          log(`[确认] Pages [${projectName}] 实际已存在该域名绑定: ${cleanHost}`);
-          confirmedPagesDomains.add(cleanHost);
-        }
+        log(`[警告] Pages 自定义域绑定异常 (${host}): ${dErr.message}`);
       }
     }
 
     const boundCustomDomains = await fetchPagesBoundCustomDomains(accountId, headers, projectName, projectDomainsList);
-    // 只报告 API 已确认的域名；不再把未成功或未验证的候选域名伪装成已绑定。
-    confirmedPagesDomains.forEach(h => {
+    domainCandidates.forEach(h => {
       const full = `https://${h}`;
       if (!boundCustomDomains.includes(full)) boundCustomDomains.push(full);
     });
