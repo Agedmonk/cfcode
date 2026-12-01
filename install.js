@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011516"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011532"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -726,7 +726,26 @@ async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl
       .map(s => s.trim())
       .filter(Boolean);
 
+    // 更新 Worker 时，先读取当前 Worker 已有的自定义域名。
+    // 已经绑定到当前 Worker 的域名只需保留，不能再次调用绑定 API，
+    // 否则 Cloudflare 可能因已有 DNS 记录而返回 100117。
+    const existingDomainsBeforeBind = await fetchWorkerBoundCustomDomains(accountId, headers, workerName);
+    const normalizeDomainUrl = value => String(value || "")
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/$/, "")
+      .toLowerCase();
+    const existingDomainHosts = new Set(existingDomainsBeforeBind.map(normalizeDomainUrl));
+
     for (const dom of domainCandidates) {
+      const cleanHost = normalizeDomainUrl(dom).replace(/\/.*$/, "");
+      if (existingDomainHosts.has(cleanHost)) {
+        const existingUrl = `https://${cleanHost}`;
+        log(`[跳过] 自定义域已绑定到当前 Worker [${workerName}]，保留现有绑定: ${existingUrl}`);
+        if (!boundCustomDomains.includes(existingUrl)) boundCustomDomains.push(existingUrl);
+        continue;
+      }
+
       const boundUrl = await bindWorkerCustomDomain(accountId, headers, workerName, dom, log);
       if (boundUrl && !boundCustomDomains.includes(boundUrl)) {
         boundCustomDomains.push(boundUrl);
