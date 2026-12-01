@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011532"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011550"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2807,14 +2807,14 @@ function getAccountsPage() {
           </div>
           <div class="split-two-col">
             <div>
-              <label>Cloudflare 登录密码#</label>
+              <label>Cloudflare 登录密码</label>
               <div class="pwd-wrap">
                 <input type="password" id="editCfPassword" placeholder="输入登录密码">
                 <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
               </div>
             </div>
             <div>
-              <label>对应邮箱登录密码#</label>
+              <label>对应邮箱登录密码</label>
               <div class="pwd-wrap">
                 <input type="password" id="editEmailPassword" placeholder="输入邮箱密码">
                 <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
@@ -2827,7 +2827,7 @@ function getAccountsPage() {
               <input type="text" id="editAccountId" placeholder="例如：8ab2...c8d0">
             </div>
             <div>
-              <label>API Key#</label>
+              <label>API Key</label>
               <div class="pwd-wrap">
                 <input type="password" id="editApiKey" placeholder="Global API Key">
                 <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
@@ -2836,7 +2836,7 @@ function getAccountsPage() {
           </div>
 
           <div class="form-group">
-            <label>默认部署 API Token#</label>
+            <label>默认部署 API Token</label>
             <div class="pwd-wrap">
               <input type="password" id="editToken" placeholder="用于 Worker / Pages 部署的 API Token">
               <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
