@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011650"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011652"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1319,7 +1319,7 @@ async function handleDeployWorker(request, env) {
     projectName: b.workerName || "",
     kvItems: r.kvItems || [],
     envItems: r.envItems || [],
-    subdomain: b.subdomain || (b.customDomain ? b.customDomain.split(".")[0] : ""),
+    subdomain: b.customDomain ? b.customDomain.split(".")[0] : "",
     customDomains: boundDomainsStr,
     cfDomain: r.cfDomain || "",
     sourceUrl: r.resolvedSourceUrl || codeUrl || DEFAULT_WORKER_CODE_URL,
@@ -1422,8 +1422,36 @@ async function handlePostAccount(request, env) {
     if (!body?.identifier) return new Response(JSON.stringify({ success: false, error: "标识必填" }), { status: 400 });
     body.cfDomain = body.cfDomain === true;
     const data = await getStoredData(env);
-    const idx = data.accounts.findIndex(a => a.identifier === body.identifier);
-    if (idx >= 0) data.accounts[idx] = body; else data.accounts.push(body);
+
+    // 编辑操作必须使用原始标识定位旧条目；不能只按新标识查找。
+    // 否则修改标识时会走到 push 分支，造成新旧两个服务器组并存。
+    const originalIdentifier = String(body.originalIdentifier || "").trim();
+    const isEditing = Boolean(originalIdentifier);
+    const idx = isEditing
+      ? data.accounts.findIndex(a => a.identifier === originalIdentifier)
+      : data.accounts.findIndex(a => a.identifier === body.identifier);
+
+    if (isEditing && idx < 0) {
+      return new Response(JSON.stringify({
+        success: false,
+        error: "原服务器组不存在，可能已被删除或标识已被其他操作修改，请刷新后重试"
+      }), { status: 404, headers: { "Content-Type": "application/json" } });
+    }
+
+    // 防止重命名后与其他服务器组重名，避免覆盖或产生歧义。
+    const duplicateIdx = data.accounts.findIndex(
+      (a, i) => i !== idx && a.identifier === body.identifier
+    );
+    if (duplicateIdx >= 0) {
+      return new Response(JSON.stringify({
+        success: false,
+        error: "服务器标识已存在，请使用其他名称"
+      }), { status: 409, headers: { "Content-Type": "application/json" } });
+    }
+
+    if (idx >= 0) data.accounts[idx] = body;
+    else data.accounts.push(body);
+
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
     return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
@@ -2069,22 +2097,6 @@ function getDashboardPage() {
     }
     function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
 
-    function sanitizeSubdomainPrefix(sub) {
-      return String(sub || '')
-        .trim()
-        .replace(/^https?:\/\//i, '')
-        .replace(/\/.*$/, '')
-        .replace(/^\.+|\.+$/g, '');
-    }
-
-    function sanitizeServerDomainSuffix(dom) {
-      return String(dom || '')
-        .trim()
-        .replace(/^https?:\/\//i, '')
-        .replace(/\/.*$/, '')
-        .replace(/^\.+|\.+$/g, '');
-    }
-
     function extractProjectKvs(proj) {
       if (Array.isArray(proj.kvs) && proj.kvs.length > 0) {
         return proj.kvs.filter(k => k && (k.name || k.binding)).map(k => ({
@@ -2115,19 +2127,6 @@ function getDashboardPage() {
         return enabledNames.length === 0 || enabledNames.includes(d) ? [d] : enabledNames;
       }
       return enabledNames;
-    }
-
-    // 拼接：项目子域名（前缀）.服务器选取的域名（后缀）
-    function buildProjectCustomDomains(proj, account) {
-      const depDomains = getAccountDeployedDomains(account);
-      const prefix = sanitizeSubdomainPrefix(proj && proj.subdomain);
-      return depDomains
-        .map(d => {
-          const suffix = sanitizeServerDomainSuffix(d);
-          if (!suffix) return '';
-          return prefix ? (prefix + '.' + suffix) : suffix;
-        })
-        .filter(Boolean);
     }
 
     function getGroupAttachedProjects(account, type) {
@@ -2398,19 +2397,19 @@ function getDashboardPage() {
 
     function renderProjects(projects, type, accIndex, account) {
       if (!projects || projects.length === 0) return '<div style="padding:10px 0; color:#cbd5e1; text-align:center; font-size:12px;">未附加项目</div>';
+      const depDomains = getAccountDeployedDomains(account);
       return projects.map(proj => {
         const kvList = extractProjectKvs(proj);
         const kvDisp = kvList.length > 0
           ? kvList.map(k => (k.binding || '(原KV变量)') + ' -> ' + (k.name || '(未填仓库)') + ' (' + (k.action === 'clear' ? '清空' : '保留') + ')').join(' ; ')
           : '(留空/保留原有关系)';
 
-        const builtDomains = buildProjectCustomDomains(proj, account);
-        const subPrefix = sanitizeSubdomainPrefix(proj.subdomain);
         let domainInfo = '';
-        if (builtDomains.length > 0) {
-          domainInfo = '<div>部署域名: <span style="color:#10b981;">' + escapeHtml(builtDomains.join(', ')) + '</span></div>';
-        } else if (subPrefix) {
-          domainInfo = '<div>自定义域: <span style="color:#f59e0b;">子域 ' + escapeHtml(subPrefix) + ' (未设部署域名)</span></div>';
+        if (depDomains.length > 0) {
+          const fulls = depDomains.map(d => (proj.subdomain && proj.subdomain.trim()) ? (proj.subdomain.trim() + '.' + d) : d);
+          domainInfo = '<div>部署域名: <span style="color:#10b981;">' + escapeHtml(fulls.join(', ')) + '</span></div>';
+        } else if (proj.subdomain && proj.subdomain.trim()) {
+          domainInfo = '<div>自定义域: <span style="color:#f59e0b;">子域 ' + escapeHtml(proj.subdomain) + ' (未设部署域名)</span></div>';
         }
 
         const projEnvCount = Array.isArray(proj.envs) ? proj.envs.filter(e => e.name).length : 0;
@@ -2493,8 +2492,10 @@ function getDashboardPage() {
           const projKvs = extractProjectKvs(item.proj);
           const firstKv = projKvs[0] || { binding: '', name: '', action: 'keep' };
 
-          const subPrefix = sanitizeSubdomainPrefix(item.proj.subdomain);
-          const customDomain = buildProjectCustomDomains(item.proj, item.account).join(', ');
+          const depDomains = getAccountDeployedDomains(item.account);
+          const customDomain = depDomains
+            .map(d => (item.proj.subdomain && item.proj.subdomain.trim()) ? (item.proj.subdomain.trim() + '.' + d) : d)
+            .join(', ');
 
           const accCfEnabled = item.account.cfDomain === true;
           const payload = {
@@ -2503,7 +2504,7 @@ function getDashboardPage() {
             name: item.proj.name, source: item.proj.codeUrl || 'default',
             envs: finalEnvs,
             customDomain: customDomain,
-            subdomain: subPrefix,
+            subdomain: item.proj.subdomain || '',
             cfDomain: accCfEnabled,
             serverLabel: item.account.identifier + ' (' + item.account.accountId + ')',
             triggerSource: '常用部署'
@@ -2758,7 +2759,7 @@ function getAccountsPage() {
     </div>
   </div>
 
-  <!-- 第一区：服务器组编辑弹窗 -->
+<!-- 第一区：服务器组编辑弹窗 -->
   <div id="editModal" class="modal">
     <div class="modal-content">
       <h3 id="modalTitle" style="margin-bottom:15px; font-size:16px;">编辑服务器组</h3>
@@ -3450,7 +3451,6 @@ function getAccountsPage() {
         const hideTag = acc.show === false ? '<span style="color:#ef4444;font-size:12px;font-weight:normal;">[隐藏]</span>' : '';
         const descTag = acc.description ? '<span class="tag-pill" style="background:#f8fafc;color:#475569;border:1px solid #e2e8f0;">' + escapeHtml(acc.description) + '</span>' : '';
         const deployedDoms = getAccountDeployedDomains(acc);
-        const primaryDomain = deployedDoms[0] || '';
         const domainTag = deployedDoms.length ? '<span class="tag-pill domain">部署域名: ' + escapeHtml(deployedDoms.join(', ')) + '</span>' : '';
         const cfTag = acc.cfDomain === true
           ? '<span class="tag-pill cf-on">CF域名: 开启(Prod开/Prev关)</span>'
@@ -3474,11 +3474,7 @@ function getAccountsPage() {
         let summaryHtml = '<div style="font-size:12px; color:#64748b; margin-bottom:6px;"><b>组说明:</b> ' + escapeHtml(acc.description || '无') + ' | <b>Account ID:</b> ' + escapeHtml(acc.accountId) + ' | <b>CF账号:</b> ' + escapeHtml(acc.cfEmail || '未填') + ' | <b>备用Token数:</b> ' + tokenList.length + '</div>';
         summaryHtml += '<div style="font-size:12px; color:#64748b; margin-bottom:6px;"><b>部署组域名:</b> ' + escapeHtml(deployedDoms.length ? deployedDoms.join(', ') : '未部署') + ' | <b>CF域名:</b> ' + (acc.cfDomain === true ? '开启 (Production 开 / Preview 关)' : '关闭 (Production 关 / Preview 关)') + '</div>';
         summaryHtml += '<div style="margin-bottom:6px;"><span style="font-size:12px; color:#475569; font-weight:500;">已附加 Workers (' + attachedW.length + ')：</span>' +
-          (attachedW.length ? attachedW.map(w => {
-            const subClean = String(w.subdomain || '').trim().replace(/^\.+|\.+$/g, '');
-            const fullLabel = (subClean && primaryDomain) ? (' (' + subClean + '.' + primaryDomain + ')') : (subClean ? ' (' + subClean + '.*)' : '');
-            return '<span class="tag-pill worker">' + escapeHtml(w.name) + escapeHtml(fullLabel) + '</span>';
-          }).join('') : '<span style="font-size:12px;color:#94a3b8;">无</span>') + '</div>';
+          (attachedW.length ? attachedW.map(w => '<span class="tag-pill worker">' + escapeHtml(w.name) + (w.subdomain && deployedDoms[0] ? ' (' + escapeHtml(w.subdomain + '.' + deployedDoms[0]) + ')' : '') + '</span>').join('') : '<span style="font-size:12px;color:#94a3b8;">无</span>') + '</div>';
         summaryHtml += '<div><span style="font-size:12px; color:#475569; font-weight:500;">已附加 Pages (' + attachedP.length + ')：</span>' +
           (attachedP.length ? attachedP.map(p => '<span class="tag-pill page">' + escapeHtml(p.name) + '</span>').join('') : '<span style="font-size:12px;color:#94a3b8;">无</span>') + '</div>';
 
@@ -3508,7 +3504,7 @@ function getAccountsPage() {
       const kvInfo = kvList.length > 0
         ? ('KV: ' + kvList.map(k => (k.binding || '(原KV变量)') + ' -> ' + (k.name || '(未填仓库)') + (k.action === 'clear' ? '(清)' : '')).join(' ; '))
         : '保留原KV关系';
-      const subInfo = (type === 'worker' && p.subdomain) ? (' | 子域前缀: <span style="color:#10b981;">' + escapeHtml(p.subdomain) + '</span>') : '';
+      const subInfo = (type === 'worker' && p.subdomain) ? (' | 子域: <span style="color:#10b981;">' + escapeHtml(p.subdomain) + '</span>') : '';
       const envCount = (p.envs || []).filter(e => e.name).length;
       const envInfo = envCount > 0 ? (' | 独立ENV: ' + envCount + '项') : '';
       const boundGroupNames = projectGroups
@@ -4028,14 +4024,15 @@ function getAccountsPage() {
       const div = document.createElement('div');
       div.className = 'kv-row-item';
       div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML =
-        '<input type="text" class="k-bind" placeholder="KV变量(如KV)" value="' + escapeHtml(binding) + '" style="flex:2; padding:6px; font-size:12px;">' +
-        '<input type="text" class="k-repo" placeholder="KV仓库名" value="' + escapeHtml(name) + '" style="flex:3; padding:6px; font-size:12px;">' +
-        '<select class="k-act" style="flex:1; padding:6px; font-size:12px;">' +
-          '<option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>保留</option>' +
-          '<option value="clear" ' + (action === 'clear' ? 'selected' : '') + '>清空</option>' +
-        '</select>' +
-        '<span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
+      div.innerHTML = \`
+        <input type="text" class="k-bind" placeholder="KV变量(如KV)" value="\${escapeHtml(binding)}" style="flex:2; padding:6px; font-size:12px;">
+        <input type="text" class="k-repo" placeholder="KV仓库名" value="\${escapeHtml(name)}" style="flex:3; padding:6px; font-size:12px;">
+        <select class="k-act" style="flex:1; padding:6px; font-size:12px;">
+          <option value="keep" \${action === 'keep' ? 'selected' : ''}>保留</option>
+          <option value="clear" \${action === 'clear' ? 'selected' : ''}>清空</option>
+        </select>
+        <span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
+      \`;
       div.querySelector('.r-kv').addEventListener('click', () => div.remove());
       document.getElementById('projKvList').appendChild(div);
     }
@@ -4048,16 +4045,29 @@ function getAccountsPage() {
       const div = document.createElement('div');
       div.className = 'env-row-item';
       div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML =
-        '<input type="text" class="e-name" placeholder="变量名" value="' + escapeHtml(name) + '" style="flex:2; padding:6px; font-size:12px;">' +
-        '<input type="text" class="e-val" placeholder="变量值" value="' + escapeHtml(value) + '" style="flex:3; padding:6px; font-size:12px;">' +
-        '<select class="e-act" style="flex:1; padding:6px; font-size:12px;">' +
-          '<option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>保留</option>' +
-          '<option value="replace" ' + (action === 'replace' ? 'selected' : '') + '>替换</option>' +
-        '</select>' +
-        '<span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
+      div.innerHTML = \`
+        <input type="text" class="e-name" placeholder="变量名" value="\${escapeHtml(name)}" style="flex:2; padding:6px; font-size:12px;">
+        <input type="text" class="e-val" placeholder="变量值" value="\${escapeHtml(value)}" style="flex:3; padding:6px; font-size:12px;">
+        <select class="e-act" style="flex:1; padding:6px; font-size:12px;">
+          <option value="keep" \${action === 'keep' ? 'selected' : ''}>保留</option>
+          <option value="replace" \${action === 'replace' ? 'selected' : ''}>替换</option>
+        </select>
+        <span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
+      \`;
       div.querySelector('.r-env').addEventListener('click', () => div.remove());
       document.getElementById(containerId).appendChild(div);
+    }
+    document.getElementById('btnAddAccEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('accEnvList'); });
+    document.getElementById('btnAddProjEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('projEnvList'); });
+
+    function syncAttachGroupCheckboxes() {
+      document.querySelectorAll('#attachGroupBox .att-grp-block').forEach(block => {
+        const grpCb = block.querySelector('.att-grp-cb');
+        const itemCbs = Array.from(block.querySelectorAll('.att-grp-item-cb'));
+        if (grpCb && itemCbs.length > 0) {
+          grpCb.checked = itemCbs.every(c => c.checked);
+        }
+      });
     }
 
     function renderAttachGroupBox(selectedWorkers = [], selectedPages = []) {
@@ -4316,6 +4326,8 @@ function getAccountsPage() {
       });
 
       const payload = {
+        // 编辑时携带原始标识，后端据此定位原条目，避免改名后被误判为新增
+        originalIdentifier: editingIdentifier,
         identifier, description,
         cfEmail, cfPassword, emailPassword,
         accountId, apiKey, token,
@@ -4335,7 +4347,7 @@ function getAccountsPage() {
         document.getElementById('editModal').classList.remove('active');
         setZoneExpanded('zone1Body', true);
         loadAccounts();
-      } else alert('保存失败');
+      } else alert('保存失败：' + (data.error || '未知错误'));
     });
 
     /* 第二区 & 第三区：全局项目新增/编辑弹窗 */
@@ -4747,7 +4759,7 @@ function getRecordsPage() {
         btn.addEventListener('click', () => {
           const item = currentFilteredRecords[parseInt(btn.dataset.idx)];
           document.getElementById('recordLogTitle').textContent = '部署日志：' + (item.projectName || '') + ' (' + (item.time || '') + ')';
-          document.getElementById('recordLogText').value = (item.logs && item.logs.length) ? item.logs.join('\n') : '无日志详情';
+          document.getElementById('recordLogText').value = (item.logs && item.logs.length) ? item.logs.join('\\n') : '无日志详情';
           document.getElementById('recordLogModal').classList.add('active');
         });
       });
@@ -4760,7 +4772,7 @@ function getRecordsPage() {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&apos;')
-        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+        .replace(/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]/g, '');
     }
 
     function colIndexToLetters(idx) {
@@ -4868,10 +4880,10 @@ function getRecordsPage() {
         const kvList = normalizeKvItems(r);
         const envList = normalizeEnvItems(r);
 
-        const kvVarsStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.name || '')).join('\n');
-        const kvReposStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.repo || '') + (k.action ? ' (' + k.action + ')' : '')).join('\n');
-        const envVarsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.name || '')).join('\n');
-        const envValsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.value ?? '')).join('\n');
+        const kvVarsStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.name || '')).join('\\n');
+        const kvReposStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.repo || '') + (k.action ? ' (' + k.action + ')' : '')).join('\\n');
+        const envVarsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.name || '')).join('\\n');
+        const envValsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.value ?? '')).join('\\n');
 
         rows.push([
           r.time || '',
@@ -4889,7 +4901,7 @@ function getRecordsPage() {
           r.sourceUrl || '',
           r.duration || '',
           r.triggerSource || '',
-          Array.isArray(r.logs) ? r.logs.join('\n') : ''
+          Array.isArray(r.logs) ? r.logs.join('\\n') : ''
         ]);
       });
 
