@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011612"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011621"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -330,47 +330,84 @@ async function getWorkersSubdomain(accountId, headers) {
   return "";
 }
 
-async function fetchWorkerBoundCustomDomains(accountId, headers, workerName) {
+async function fetchWorkerDomainRecords(accountId, headers, filters = {}, log = () => {}) {
+  // Cloudflare 的 Worker Domains 列表接口支持 service / hostname 过滤及分页。
+  // 查询失败必须与“没有绑定记录”区分，避免误把查询失败当成未绑定而重复 PUT。
+  const records = [];
+  let page = 1;
+  const perPage = 100;
   try {
-    const res = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/domains`,
-      { headers },
-      12000
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    if (data.success && Array.isArray(data.result)) {
-      return data.result
-        .filter(d => d.service === workerName && d.hostname)
-        .map(d => `https://${d.hostname}`);
+    while (page <= 100) {
+      const params = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+      if (filters.service) params.set('service', filters.service);
+      if (filters.hostname) params.set('hostname', filters.hostname);
+      const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/domains?${params.toString()}`;
+      const res = await fetchWithTimeout(url, { headers }, 12000);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.success || !Array.isArray(data.result)) {
+        const detail = data && data.errors ? JSON.stringify(data.errors) : `HTTP ${res.status}`;
+        log(`[警告] 查询 Cloudflare 自定义域绑定失败: ${detail}`);
+        return { ok: false, records: [] };
+      }
+      records.push(...data.result.filter(d => d && d.hostname));
+      const totalPages = Number(data.result_info && data.result_info.total_pages || 0);
+      if (totalPages > 0 ? page >= totalPages : data.result.length < perPage) break;
+      page++;
     }
-  } catch {}
-  return [];
+    return { ok: true, records };
+  } catch (err) {
+    log(`[警告] 查询 Cloudflare 自定义域绑定异常: ${err.message}`);
+    return { ok: false, records: [] };
+  }
 }
 
-async function fetchPagesBoundCustomDomains(accountId, headers, projectName, fallbackDomains = []) {
+async function fetchWorkerBoundCustomDomains(accountId, headers, workerName, log = () => {}) {
+  const result = await fetchWorkerDomainRecords(accountId, headers, { service: workerName }, log);
+  if (!result.ok) return null;
+  return result.records
+    .filter(d => d.service === workerName && d.hostname)
+    .map(d => `https://${String(d.hostname).toLowerCase()}`);
+}
+
+async function fetchPagesDomainRecords(accountId, headers, projectName, log = () => {}) {
+  // Pages 项目域名列表用于判断当前项目是否已经绑定目标完整主机名。
+  // 查询失败必须与“当前项目没有域名”区分，避免重复 POST。
   try {
     const res = await fetchWithTimeout(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/domains`,
       { headers },
       12000
     );
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && Array.isArray(data.result)) {
-        const list = data.result
-          .map(d => (typeof d === "string" ? d : d.name))
-          .filter(name => name && !name.endsWith(".pages.dev"))
-          .map(name => (name.startsWith("http") ? name : `https://${name}`));
-        if (list.length > 0) return list;
-      }
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.success || !Array.isArray(data.result)) {
+      const detail = data && data.errors ? JSON.stringify(data.errors) : `HTTP ${res.status}`;
+      log(`[警告] 查询 Pages [${projectName}] 自定义域名失败: ${detail}`);
+      return { ok: false, records: [] };
     }
-  } catch {}
+    const records = data.result
+      .map(d => typeof d === 'string' ? { name: d } : d)
+      .filter(d => d && d.name)
+      .map(d => ({ ...d, name: String(d.name).trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').replace(/\.$/, '').toLowerCase() }));
+    return { ok: true, records };
+  } catch (err) {
+    log(`[警告] 查询 Pages [${projectName}] 自定义域名异常: ${err.message}`);
+    return { ok: false, records: [] };
+  }
+}
 
+async function fetchPagesBoundCustomDomains(accountId, headers, projectName, fallbackDomains = []) {
+  const lookup = await fetchPagesDomainRecords(accountId, headers, projectName);
+  if (lookup.ok) {
+    return lookup.records
+      .map(d => d.name)
+      .filter(name => name && !name.endsWith('.pages.dev'))
+      .map(name => `https://${name}`);
+  }
   if (Array.isArray(fallbackDomains) && fallbackDomains.length > 0) {
     return fallbackDomains
-      .filter(name => name && !name.endsWith(".pages.dev"))
-      .map(name => (name.startsWith("http") ? name : `https://${name}`));
+      .map(name => String(name || '').trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').toLowerCase())
+      .filter(name => name && !name.endsWith('.pages.dev'))
+      .map(name => `https://${name}`);
   }
   return [];
 }
@@ -726,17 +763,58 @@ async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl
       .map(s => s.trim())
       .filter(Boolean);
 
+    // 更新 Worker 时，先按“完整主机名”查询 Cloudflare 绑定记录。
+    // 只有确认目标域名已经绑定到当前 Worker，才跳过；若绑定到其他 Worker，
+    // 明确提示冲突；如果查询 API 失败，则不盲目重复 PUT，避免触发 100117。
+    const normalizeDomainUrl = value => String(value || "")
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/.*$/, "")
+      .replace(/\.$/, "")
+      .toLowerCase();
+
     for (const dom of domainCandidates) {
-      const boundUrl = await bindWorkerCustomDomain(accountId, headers, workerName, dom, log);
+      const cleanHost = normalizeDomainUrl(dom);
+      if (!cleanHost || !cleanHost.includes('.')) {
+        log(`[警告] 自定义域名格式无效 (${dom})，跳过绑定`);
+        continue;
+      }
+
+      const lookup = await fetchWorkerDomainRecords(accountId, headers, { hostname: cleanHost }, log);
+      if (!lookup.ok) {
+        log(`[跳过] 无法确认 ${cleanHost} 的当前绑定状态，为避免重复绑定或影响现有 DNS，本次不执行绑定`);
+        continue;
+      }
+
+      const exactRecords = lookup.records.filter(d => normalizeDomainUrl(d.hostname) === cleanHost);
+      const currentWorkerRecord = exactRecords.find(d => d.service === workerName);
+      if (currentWorkerRecord) {
+        const existingUrl = `https://${cleanHost}`;
+        log(`[跳过] 目标域名已绑定到当前 Worker [${workerName}]，无需重复绑定: ${existingUrl}`);
+        if (!boundCustomDomains.includes(existingUrl)) boundCustomDomains.push(existingUrl);
+        continue;
+      }
+
+      if (exactRecords.length > 0) {
+        const owners = [...new Set(exactRecords.map(d => d.service).filter(Boolean))];
+        log(`[警告] 目标域名 ${cleanHost} 已存在 Worker 域名绑定，归属: ${owners.join(', ') || '未知'}；当前 Worker 为 [${workerName}]，跳过重复绑定`);
+        continue;
+      }
+
+      const boundUrl = await bindWorkerCustomDomain(accountId, headers, workerName, cleanHost, log);
       if (boundUrl && !boundCustomDomains.includes(boundUrl)) {
         boundCustomDomains.push(boundUrl);
       }
     }
 
-    const existingDomains = await fetchWorkerBoundCustomDomains(accountId, headers, workerName);
-    existingDomains.forEach(d => {
-      if (!boundCustomDomains.includes(d)) boundCustomDomains.push(d);
-    });
+    const existingDomains = await fetchWorkerBoundCustomDomains(accountId, headers, workerName, log);
+    if (Array.isArray(existingDomains)) {
+      existingDomains.forEach(d => {
+        if (!boundCustomDomains.includes(d)) boundCustomDomains.push(d);
+      });
+    } else {
+      log(`[提示] 无法读取 Worker [${workerName}] 的完整自定义域名列表，以上仅显示本次已确认的绑定`);
+    }
 
     if (boundCustomDomains.length > 0) {
       log(`[自定义域] 已绑定域名: ${boundCustomDomains.join(', ')}`);
@@ -1084,27 +1162,61 @@ async function deployPagesCore(accountId, apiToken, kvName, projectName, zipUrl,
       .map(s => s.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase())
       .filter(h => h && h.includes('.'));
 
+    const confirmedPagesDomains = new Set();
     for (const host of domainCandidates) {
-      log(`[附加] 正在为 Pages [${projectName}] 绑定自定义域: ${host}...`);
+      const cleanHost = String(host || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/\.$/, '').toLowerCase();
+      if (!cleanHost || !cleanHost.includes('.')) {
+        log(`[警告] Pages 自定义域名格式无效 (${host})，跳过绑定`);
+        continue;
+      }
+
+      log(`[附加] 检查 Pages [${projectName}] 自定义域: ${cleanHost}...`);
+      const lookup = await fetchPagesDomainRecords(accountId, headers, projectName, log);
+      if (!lookup.ok) {
+        log(`[跳过] 无法确认 Pages [${projectName}] 是否已绑定 ${cleanHost}，为避免重复绑定，本次不执行新增操作`);
+        continue;
+      }
+
+      const alreadyBound = lookup.records.some(d => d.name === cleanHost);
+      if (alreadyBound) {
+        log(`[跳过] Pages [${projectName}] 已绑定目标域名，无需重复绑定: https://${cleanHost}`);
+        confirmedPagesDomains.add(cleanHost);
+        continue;
+      }
+
+      log(`[附加] Pages [${projectName}] 尚未绑定 ${cleanHost}，正在新增...`);
       try {
         const dRes = await fetchWithTimeout(
           `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/domains`,
-          { method: "POST", headers, body: JSON.stringify({ name: host }) },
+          { method: "POST", headers, body: JSON.stringify({ name: cleanHost }) },
           15000
         );
-        const dData = await dRes.json();
-        if (dData.success) {
-          log(`[成功] Pages 自定义域已绑定: https://${host}`);
+        const dData = await dRes.json().catch(() => null);
+        if (dRes.ok && dData && dData.success) {
+          log(`[成功] Pages 自定义域绑定请求成功: https://${cleanHost}`);
+          confirmedPagesDomains.add(cleanHost);
         } else {
-          log(`[警告] Pages 自定义域绑定提示 (${host}): ${JSON.stringify(dData.errors)}`);
+          log(`[警告] Pages 自定义域绑定失败 (${cleanHost}): ${JSON.stringify(dData && dData.errors ? dData.errors : dData || { status: dRes.status })}`);
+          // POST 返回异常时重新查询；只有查询确认后才将其显示为已绑定。
+          const verify = await fetchPagesDomainRecords(accountId, headers, projectName, log);
+          if (verify.ok && verify.records.some(d => d.name === cleanHost)) {
+            log(`[确认] Pages [${projectName}] 实际已存在该域名绑定: ${cleanHost}`);
+            confirmedPagesDomains.add(cleanHost);
+          }
         }
       } catch (dErr) {
-        log(`[警告] Pages 自定义域绑定异常 (${host}): ${dErr.message}`);
+        log(`[警告] Pages 自定义域绑定异常 (${cleanHost}): ${dErr.message}`);
+        const verify = await fetchPagesDomainRecords(accountId, headers, projectName, log);
+        if (verify.ok && verify.records.some(d => d.name === cleanHost)) {
+          log(`[确认] Pages [${projectName}] 实际已存在该域名绑定: ${cleanHost}`);
+          confirmedPagesDomains.add(cleanHost);
+        }
       }
     }
 
     const boundCustomDomains = await fetchPagesBoundCustomDomains(accountId, headers, projectName, projectDomainsList);
-    domainCandidates.forEach(h => {
+    // 只报告 API 已确认的域名；不再把未成功或未验证的候选域名伪装成已绑定。
+    confirmedPagesDomains.forEach(h => {
       const full = `https://${h}`;
       if (!boundCustomDomains.includes(full)) boundCustomDomains.push(full);
     });
@@ -1373,8 +1485,49 @@ async function saveAccountsList(env, accounts) {
 }
 
 async function handleGetAccounts(env) {
-  const data = await getStoredData(env);
-  return new Response(JSON.stringify({ success: true, ...data }), { headers: { "Content-Type": "application/json" } });
+  try {
+    // 先直接读取并校验 KV 原始数据，避免 getStoredData() 将读取/解析异常
+    // 静默转换为空列表，导致常用部署页面误以为没有服务器。
+    if (!env || !env.KV || typeof env.KV.get !== "function") {
+      throw new Error("未检测到 KV 绑定，请检查 Worker 的 KV Namespace 绑定名称是否为 KV");
+    }
+    const raw = await env.KV.get(ACCOUNTS_KEY);
+    if (!raw) {
+      return new Response(JSON.stringify({
+        success: true, accounts: [], workerProjects: [], pageProjects: [],
+        projectGroups: [], defaultPrefix: "", prefixes: []
+      }), { headers: { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "no-store" } });
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      throw new Error(`KV 中的 ${ACCOUNTS_KEY} 数据不是有效 JSON：${e.message}`);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(`KV 中的 ${ACCOUNTS_KEY} 数据结构不正确`);
+    }
+    if (parsed.accounts !== undefined && !Array.isArray(parsed.accounts)) {
+      throw new Error("KV 数据中的 accounts 不是数组，无法加载服务器列表");
+    }
+    if (Array.isArray(parsed.accounts) && parsed.accounts.some(a => !a || typeof a !== "object" || Array.isArray(a))) {
+      throw new Error("KV 数据中的服务器组记录存在空值或无效结构");
+    }
+
+    const data = await getStoredData(env);
+    if (Array.isArray(parsed.accounts) && parsed.accounts.length > 0 && (!Array.isArray(data.accounts) || data.accounts.length === 0)) {
+      throw new Error("KV 中存在服务器组，但读取/规范化后结果为空。为防止误判或覆盖数据，已停止返回空列表。");
+    }
+    return new Response(JSON.stringify({ success: true, ...data }), {
+      headers: { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "no-store" }
+    });
+  } catch (e) {
+    return new Response(JSON.stringify({ success: false, error: `读取服务器列表失败：${e.message}` }), {
+      status: 500,
+      headers: { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "no-store" }
+    });
+  }
 }
 
 async function handleSaveConfig(request, env) {
@@ -1422,8 +1575,36 @@ async function handlePostAccount(request, env) {
     if (!body?.identifier) return new Response(JSON.stringify({ success: false, error: "标识必填" }), { status: 400 });
     body.cfDomain = body.cfDomain === true;
     const data = await getStoredData(env);
-    const idx = data.accounts.findIndex(a => a.identifier === body.identifier);
-    if (idx >= 0) data.accounts[idx] = body; else data.accounts.push(body);
+
+    // 编辑操作必须使用原始标识定位旧条目；不能只按新标识查找。
+    // 否则修改标识时会走到 push 分支，造成新旧两个服务器组并存。
+    const originalIdentifier = String(body.originalIdentifier || "").trim();
+    const isEditing = Boolean(originalIdentifier);
+    const idx = isEditing
+      ? data.accounts.findIndex(a => a.identifier === originalIdentifier)
+      : data.accounts.findIndex(a => a.identifier === body.identifier);
+
+    if (isEditing && idx < 0) {
+      return new Response(JSON.stringify({
+        success: false,
+        error: "原服务器组不存在，可能已被删除或标识已被其他操作修改，请刷新后重试"
+      }), { status: 404, headers: { "Content-Type": "application/json" } });
+    }
+
+    // 防止重命名后与其他服务器组重名，避免覆盖或产生歧义。
+    const duplicateIdx = data.accounts.findIndex(
+      (a, i) => i !== idx && a.identifier === body.identifier
+    );
+    if (duplicateIdx >= 0) {
+      return new Response(JSON.stringify({
+        success: false,
+        error: "服务器标识已存在，请使用其他名称"
+      }), { status: 409, headers: { "Content-Type": "application/json" } });
+    }
+
+    if (idx >= 0) data.accounts[idx] = body;
+    else data.accounts.push(body);
+
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
     return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
@@ -2057,14 +2238,29 @@ function getDashboardPage() {
     let allProjectGroups = [];
 
     async function loadAccounts() {
-      const res = await fetch('/api/accounts');
-      const data = await res.json();
-      if (data.success) {
-        allAccounts = data.accounts || [];
-        allWorkerProjects = data.workerProjects || [];
-        allPageProjects = data.pageProjects || [];
+      const container = document.getElementById('accountList');
+      container.innerHTML = '<p style="text-align:center;color:#64748b;font-size:13px;margin:20px 0;">正在加载服务器列表...</p>';
+      try {
+        const res = await fetch('/api/accounts', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
+        const rawText = await res.text();
+        let data;
+        try { data = JSON.parse(rawText); }
+        catch (e) { throw new Error('服务器返回的不是有效 JSON（HTTP ' + res.status + '）'); }
+        if (!res.ok || !data || data.success !== true) {
+          throw new Error((data && data.error) ? data.error : ('读取服务器列表失败（HTTP ' + res.status + '）'));
+        }
+        allAccounts = Array.isArray(data.accounts) ? data.accounts : [];
+        allWorkerProjects = Array.isArray(data.workerProjects) ? data.workerProjects : [];
+        allPageProjects = Array.isArray(data.pageProjects) ? data.pageProjects : [];
         allProjectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
         renderAccounts();
+      } catch (err) {
+        console.error('[常用部署] 加载服务器列表失败:', err);
+        container.innerHTML = '<div style="padding:16px;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13px;line-height:1.7;">' +
+          '<b>服务器列表加载失败</b><div style="margin-top:5px;word-break:break-word;">' + escapeHtml(err.message || String(err)) + '</div>' +
+          '<button type="button" id="btnReloadAccounts" style="margin-top:10px;padding:7px 14px;border:0;border-radius:6px;background:#2563eb;color:#fff;cursor:pointer;">重新加载</button></div>';
+        const retry = document.getElementById('btnReloadAccounts');
+        if (retry) retry.addEventListener('click', loadAccounts);
       }
     }
     function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
@@ -2465,9 +2661,30 @@ function getDashboardPage() {
           const firstKv = projKvs[0] || { binding: '', name: '', action: 'keep' };
 
           const depDomains = getAccountDeployedDomains(item.account);
-          const customDomain = depDomains
-            .map(d => (item.proj.subdomain && item.proj.subdomain.trim()) ? (item.proj.subdomain.trim() + '.' + d) : d)
-            .join(', ');
+          // 项目自定义域名必须由“项目子域名 + 服务器组部署域名”组成。
+          // 不允许在子域名为空时退化为绑定根域名，避免误将 qingyuan.city 当作目标域名。
+          const projectSubdomain = String(item.proj.subdomain || '')
+            .trim()
+            .replace(/^\.+|\.+$/g, '')
+            .toLowerCase();
+          const normalizeBaseDomain = value => String(value || '')
+            .trim()
+            .replace(/^https?:\/\//i, '')
+            .replace(/\/.*$/, '')
+            .replace(/\.$/, '')
+            .toLowerCase();
+          const customDomain = projectSubdomain
+            ? depDomains
+                .map(d => normalizeBaseDomain(d))
+                .filter(Boolean)
+                .map(d => projectSubdomain + '.' + d)
+                .join(', ')
+            : '';
+          if (customDomain) {
+            output.value += '[域名目标] 项目子域名 ' + projectSubdomain + '，最终绑定完整域名: ' + customDomain + '\n';
+          } else {
+            output.value += '[提示] 项目未设置自定义子域名，跳过自定义域绑定；不会尝试绑定服务器组根域名。\n';
+          }
 
           const accCfEnabled = item.account.cfDomain === true;
           const payload = {
@@ -2913,8 +3130,8 @@ function getAccountsPage() {
       <div class="form-group"><label id="pUrlLabel">代码源 / ZIP 地址</label><input type="text" id="pCodeUrl" placeholder="留空使用默认源，或填写相对路径/完整URL"></div>
 
       <div class="form-group" id="pSubdomainWrap">
-        <label>自定义子域名（可选，仅 Worker 生效）</label>
-        <input type="text" id="pSubdomain" placeholder="例如：api（部署时自动拼接为 api.该组部署域名）">
+        <label>自定义子域名（可选，Worker / Pages 均生效）</label>
+        <input type="text" id="pSubdomain" placeholder="例如：abc（部署时自动拼接为 abc.该组部署域名）">
       </div>
 
       <div class="form-group" style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; background:#fafbfc;">
@@ -4298,6 +4515,8 @@ function getAccountsPage() {
       });
 
       const payload = {
+        // 编辑时携带原始标识，后端据此定位原条目，避免改名后被误判为新增
+        originalIdentifier: editingIdentifier,
         identifier, description,
         cfEmail, cfPassword, emailPassword,
         accountId, apiKey, token,
@@ -4317,7 +4536,7 @@ function getAccountsPage() {
         document.getElementById('editModal').classList.remove('active');
         setZoneExpanded('zone1Body', true);
         loadAccounts();
-      } else alert('保存失败');
+      } else alert('保存失败：' + (data.error || '未知错误'));
     });
 
     /* 第二区 & 第三区：全局项目新增/编辑弹窗 */
@@ -4336,7 +4555,8 @@ function getAccountsPage() {
       const isWorker = type === 'worker';
       document.getElementById('projModalTitle').textContent = (projId ? '编辑 ' : '新增 ') + (isWorker ? 'Worker 项目' : 'Pages 项目');
       document.getElementById('pUrlLabel').textContent = isWorker ? '代码源地址 (JS URL 或相对路径)' : 'ZIP 文件地址 (ZIP URL 或相对路径)';
-      document.getElementById('pSubdomainWrap').style.display = isWorker ? 'block' : 'none';
+      // Worker 与 Pages 项目均支持自定义子域名，最终域名由项目子域名 + 服务器组部署域名组成。
+      document.getElementById('pSubdomainWrap').style.display = 'block';
       document.getElementById('projKvList').innerHTML = '';
       document.getElementById('projEnvList').innerHTML = '';
 
@@ -4452,9 +4672,8 @@ function getAccountsPage() {
         envs,
         show: document.getElementById('pShow').checked
       };
-      if (isWorker) {
-        itemObj.subdomain = document.getElementById('pSubdomain').value.trim();
-      }
+      // Worker 与 Pages 统一保存项目自定义子域名，供部署时拼接完整域名使用。
+      itemObj.subdomain = document.getElementById('pSubdomain').value.trim();
 
       const targetList = isWorker ? workerProjects : pageProjects;
       if (editingProjId) {
