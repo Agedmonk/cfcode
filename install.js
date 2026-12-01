@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011453"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011259"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
