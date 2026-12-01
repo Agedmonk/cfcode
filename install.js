@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011441"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011448"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1424,6 +1424,8 @@ async function handlePostAccount(request, env) {
     body.cfDomain = body.cfDomain === true;
 
     const data = await getStoredData(env);
+    if (!Array.isArray(data.accounts)) data.accounts = [];
+
     const newIdx = data.accounts.findIndex(a => a.identifier === body.identifier);
     const oldIdx = prevIdentifier && prevIdentifier !== body.identifier
       ? data.accounts.findIndex(a => a.identifier === prevIdentifier)
@@ -2065,16 +2067,33 @@ function getDashboardPage() {
     let allProjectGroups = [];
 
     async function loadAccounts() {
-      const res = await fetch('/api/accounts');
-      const data = await res.json();
-      if (data.success) {
-        allAccounts = data.accounts || [];
-        allWorkerProjects = data.workerProjects || [];
-        allPageProjects = data.pageProjects || [];
-        allProjectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
-        renderAccounts();
-      }
-    }
+	  try {
+		const res = await fetch('/api/accounts');
+		if (!res.ok) {
+		  throw new Error('HTTP ' + res.status);
+		}
+		const data = await res.json();
+		if (data && data.success) {
+		  accounts = Array.isArray(data.accounts) ? data.accounts : [];
+		  workerProjects = Array.isArray(data.workerProjects) ? data.workerProjects : [];
+		  pageProjects = Array.isArray(data.pageProjects) ? data.pageProjects : [];
+		  projectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
+		  prefixList = Array.isArray(data.prefixes) ? data.prefixes.map(ensureTrailingSlash).filter(Boolean) : [];
+		  sysDefaultPrefix = ensureTrailingSlash(data.defaultPrefix || "");
+		  if (sysDefaultPrefix && !prefixList.includes(sysDefaultPrefix)) {
+			prefixList.unshift(sysDefaultPrefix);
+		  }
+		  renderPrefixDropdown();
+		  renderAll();
+		} else {
+		  console.error('加载配置失败:', data);
+		  alert('读取 KV 配置失败：' + (data?.error || '未知错误'));
+		}
+	  } catch (err) {
+		console.error('loadAccounts 异常:', err);
+		alert('加载配置出错：' + err.message);
+	  }
+	}
     function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
 
     function extractProjectKvs(proj) {
