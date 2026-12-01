@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612011448"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612011451"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -3014,6 +3014,11 @@ function getAccountsPage() {
     ${GLOBAL_SCRIPT}
     const ICONS = ${JSON.stringify(ICONS)};
     const EYE_CLOSED = ${JSON.stringify(EYE_CLOSED_SVG)};
+	function ensureTrailingSlash(val) {
+	  const s = String(val || '').trim();
+	  if (!s) return '';
+	  return s.endsWith('/') ? s : s + '/';
+	}
     let accounts = [];
     let workerProjects = [];
     let pageProjects = [];
