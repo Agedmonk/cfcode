@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612041308"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612041315"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -3116,8 +3116,22 @@ function getAccountsPage() {
     .section-box { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 20px; }
     .section-title { font-size: 15px; font-weight: 600; color: #1e293b; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
 
-    .item-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: #fafbfc; transition: 0.2s; gap: 10px; }
-    .item-row:hover { border-color: #cbd5e1; background: #fff; }
+    /* 独立分区容器（Worker / Pages / 项目分组各自独立成块，支持折叠手风琴） */
+    .independent-zone { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 14px; background: #fff; overflow: hidden; }
+    .independent-zone:last-child { margin-bottom: 0; }
+    .zone-header {
+      background: #f8fafc; padding: 12px 16px; cursor: pointer; user-select: none;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      font-size: 14px; font-weight: 600; color: #1e293b; transition: background 0.2s;
+    }
+    .zone-header:hover { background: #f1f5f9; }
+    .zone-header-left { display: flex; align-items: center; gap: 8px; }
+    .zone-header-right { display: flex; align-items: center; gap: 10px; }
+    .zone-body { display: none; padding: 14px 16px; border-top: 1px solid var(--border); background: #fafbfc; }
+    .zone-body.active { display: block; }
+
+    .item-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: #fff; transition: 0.2s; gap: 10px; }
+    .item-row:hover { border-color: #cbd5e1; }
     .item-info { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13.5px; color: #334155; flex: 1; min-width: 0; }
     .item-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
@@ -3129,55 +3143,66 @@ function getAccountsPage() {
     .badge-cf-on { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
     .badge-cf-off { background: #f1f5f9; color: #64748b; }
 
-    .global-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
-    .global-card { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-width: 0; }
-    .global-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: 600; font-size: 14px; }
-    .proj-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #fff; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; font-size: 12.5px; gap: 6px; }
-    .proj-item-meta { color: #94a3b8; font-size: 11px; margin-top: 2px; word-break: break-all; }
+    .proj-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: #fff; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; font-size: 13px; gap: 8px; }
+    .proj-item:last-child { margin-bottom: 0; }
+    .proj-item-meta { color: #64748b; font-size: 11.5px; margin-top: 3px; word-break: break-all; }
 
     .modal-body-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
     .modal-full { grid-column: 1 / -1; }
     .form-group label { display: block; font-size: 12px; font-weight: 500; margin-bottom: 4px; color: var(--text-light); }
 
-    /* 原版平铺卡片区块风格（非冗余多层折叠） */
-    .panel-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; background: #fafbfc; }
-    .panel-box-title { font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    /* 折叠手风琴样式 */
+    .acc-block { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-bottom: 10px; background: #fff; }
+    .acc-block-header {
+      background: #f8fafc; padding: 10px 14px; font-size: 13px; font-weight: 600; color: #1e293b;
+      display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;
+    }
+    .acc-block-header:hover { background: #f1f5f9; }
+    .acc-block-body { display: none; padding: 12px 14px; border-top: 1px solid #e2e8f0; background: #fff; }
+    .acc-block-body.active { display: block; }
 
-    /* 保留：账户信息 - API Token 区（部署/查询选择与状态徽章） */
+    .sub-acc-block { border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden; margin-top: 10px; background: #fafbfc; }
+    .sub-acc-header {
+      padding: 8px 12px; font-size: 12.5px; font-weight: 600; color: #334155;
+      display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; background: #f1f5f9;
+    }
+    .sub-acc-header:hover { background: #e2e8f0; }
+    .sub-acc-body { display: none; padding: 10px 12px; border-top: 1px solid #e2e8f0; background: #fff; }
+    .sub-acc-body.active { display: block; }
+
+    /* 保留：账户信息 - API Token 区 */
     .token-role-bar {
       display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;
-      padding: 10px; border-radius: 8px; background: #fff; border: 1px solid #e2e8f0;
+      padding: 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0;
     }
     .token-role-item label { display: block; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 4px; }
     .token-custom-wrap { margin-top: 6px; display: none; }
     .token-custom-wrap.active { display: block; }
     .token-row {
       display: grid; grid-template-columns: auto 130px 1fr auto; gap: 8px; align-items: center;
-      padding: 8px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; background: #fff;
+      padding: 8px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; background: #fafbfc;
     }
-    .token-row:last-child { margin-bottom: 0; }
     .token-row.is-active { border-color: #10b981; background: #ecfdf5; }
     .token-role-tags { display: flex; flex-direction: column; gap: 3px; min-width: 62px; }
     .token-status-tag { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; text-align: center; white-space: nowrap; }
     .token-status-tag.used { background: #dcfce7; color: #16a34a; border: 1px solid #bbf7d0; }
     .token-status-tag.backup { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
 
-    /* 域名区与其余设置恢复紧凑网格 */
     .domain-row {
       display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center;
-      padding: 6px 8px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; background: #fff;
+      padding: 8px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; background: #fafbfc;
     }
     .domain-select-list {
-      display: flex; flex-wrap: wrap; gap: 8px;
-      border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #fff;
+      display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;
+      border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #fafbfc;
     }
     .domain-select-item {
-      display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
-      border-radius: 6px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 12px; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center; padding: 6px 10px;
+      border-radius: 6px; background: #fff; border: 1px solid #e2e8f0; font-size: 12.5px; cursor: pointer;
     }
     .domain-select-item.used { border-color: #10b981; background: #ecfdf5; }
 
-    .attach-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px; max-height: 200px; overflow-y: auto; background: #fff; }
+    .attach-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px; max-height: 200px; overflow-y: auto; background: #fafbfc; }
     .attach-item { display: flex; align-items: center; padding: 6px 4px; font-size: 13px; border-bottom: 1px dashed #e2e8f0; cursor: pointer; }
     .attach-item:last-child { border-bottom: none; }
 
@@ -3186,7 +3211,6 @@ function getAccountsPage() {
     .prefix-row.is-default { border-color: var(--primary); background: #fff7ed; }
 
     @media (max-width: 820px) {
-      .global-grid { grid-template-columns: 1fr; }
       .modal-body-grid { grid-template-columns: 1fr; }
       .token-row { grid-template-columns: 1fr; }
       .token-role-bar { grid-template-columns: 1fr; }
@@ -3204,6 +3228,7 @@ function getAccountsPage() {
         <input type="file" id="importFile" accept=".json" style="display:none;">
       </div>
 
+      <!-- 服务器组管理 -->
       <div class="section-box">
         <div class="section-title">
           <span>🏢 服务器组管理</span>
@@ -3212,31 +3237,60 @@ function getAccountsPage() {
         <div id="accountList"></div>
       </div>
 
+      <!-- 全局项目库：Worker / Pages / 项目分组 各自独立分区（折叠手风琴） -->
       <div class="section-box">
         <div class="section-title">
-          <span>📦 全局项目库（独立配置，供各个服务器组自由引用）</span>
+          <span>📦 全局项目库（Worker / Pages / 项目分组 独立分区）</span>
         </div>
-        <div class="global-grid">
-          <div class="global-card">
-            <div class="global-card-header">
-              <span>📦 项目分组 (Worker + Pages)</span>
-              <button id="btnAddProjectGroup" class="btn-primary" style="padding: 4px 10px; font-size: 12px;">➕ 新增</button>
-            </div>
-            <div id="globalGroupList"></div>
-          </div>
-          <div class="global-card">
-            <div class="global-card-header">
+
+        <!-- 独立分区 1：Worker -->
+        <div class="independent-zone">
+          <div class="zone-header" data-acc-target="zoneWorkerBody">
+            <div class="zone-header-left">
               <span>🚀 全局 Workers</span>
-              <button id="btnAddGlobalWorker" class="btn-primary" style="padding: 4px 10px; font-size: 12px;">➕ 新增</button>
+              <span id="zoneWorkerCount" class="badge badge-desc">0</span>
             </div>
+            <div class="zone-header-right">
+              <button type="button" id="btnAddGlobalWorker" class="btn-primary" style="padding: 4px 10px; font-size: 12px;">➕ 新增 Worker</button>
+              <span class="acc-arrow" style="color:#64748b; font-size:12px;">▼</span>
+            </div>
+          </div>
+          <div id="zoneWorkerBody" class="zone-body active">
             <div id="globalWorkerList"></div>
           </div>
-          <div class="global-card">
-            <div class="global-card-header">
+        </div>
+
+        <!-- 独立分区 2：Pages -->
+        <div class="independent-zone">
+          <div class="zone-header" data-acc-target="zonePagesBody">
+            <div class="zone-header-left">
               <span>📄 全局 Pages</span>
-              <button id="btnAddGlobalPage" class="btn-primary" style="padding: 4px 10px; font-size: 12px;">➕ 新增</button>
+              <span id="zonePagesCount" class="badge badge-desc">0</span>
             </div>
+            <div class="zone-header-right">
+              <button type="button" id="btnAddGlobalPage" class="btn-primary" style="padding: 4px 10px; font-size: 12px;">➕ 新增 Pages</button>
+              <span class="acc-arrow" style="color:#64748b; font-size:12px;">▼</span>
+            </div>
+          </div>
+          <div id="zonePagesBody" class="zone-body active">
             <div id="globalPageList"></div>
+          </div>
+        </div>
+
+        <!-- 独立分区 3：项目分组 -->
+        <div class="independent-zone">
+          <div class="zone-header" data-acc-target="zoneGroupBody">
+            <div class="zone-header-left">
+              <span>📦 项目分组 (Worker + Pages)</span>
+              <span id="zoneGroupCount" class="badge badge-desc">0</span>
+            </div>
+            <div class="zone-header-right">
+              <button type="button" id="btnAddProjectGroup" class="btn-primary" style="padding: 4px 10px; font-size: 12px;">➕ 新增分组</button>
+              <span class="acc-arrow" style="color:#64748b; font-size:12px;">▼</span>
+            </div>
+          </div>
+          <div id="zoneGroupBody" class="zone-body active">
+            <div id="globalGroupList"></div>
           </div>
         </div>
       </div>
@@ -3256,125 +3310,167 @@ function getAccountsPage() {
       <h3 id="modalTitle" style="margin-bottom:15px;">编辑服务器组</h3>
       <input type="hidden" id="editAccOriginalId" value="">
 
-      <div class="modal-body-grid">
+      <div class="modal-body-grid" style="margin-bottom: 12px;">
         <div class="form-group">
           <label>组标识名称 (必填)</label>
           <input type="text" id="editAccIdentifier" placeholder="如：生产主账号">
         </div>
         <div class="form-group">
-          <label>组说明 (可选)</label>
-          <input type="text" id="editAccDescription" placeholder="如：主力业务服务器">
+          <label>组说明 (可选，可留空)</label>
+          <input type="text" id="editAccDescription" placeholder="如：主力业务服务器 / 备用线路说明">
         </div>
-        <div class="form-group">
-          <label>Account ID (必填)</label>
-          <input type="text" id="editAccountId" placeholder="32位字符ID">
-        </div>
-        <div class="form-group" style="display:flex; align-items:flex-end; padding-bottom:6px;">
-          <label style="display:flex; align-items:center; cursor:pointer; color:#1e293b; margin-bottom:0;">
+        <div class="form-group modal-full">
+          <label style="display:flex; align-items:center; cursor:pointer; color:#1e293b;">
             <input type="checkbox" id="editAccShow" checked> 在部署面板中显示此服务器组
           </label>
         </div>
       </div>
 
-      <!-- 账户信息与 API Token 区（完整保留改进后的 Token 角色与状态显示） -->
-      <div class="panel-box">
-        <div class="panel-box-title">
-          <span>🔐 账户信息与 API Token</span>
-          <button type="button" id="btnAddApiToken" class="btn-secondary" style="padding:4px 10px; font-size:12px;">➕ 新增 Token</button>
+      <!-- 账户信息折叠块 -->
+      <div class="acc-block">
+        <div class="acc-block-header" data-acc-target="accInfoBody">
+          <span>🔐 账户信息（账号密码、Account ID、API Key / Token 与绑定的域名）</span>
+          <span class="acc-arrow">▼</span>
         </div>
-
-        <div class="modal-body-grid" style="margin-bottom: 10px;">
-          <div class="form-group">
-            <label>CF 登录账号</label>
-            <input type="text" id="editCfAccount" placeholder="Cloudflare 登录邮箱或用户名">
-          </div>
-          <div class="form-group">
-            <label>CF 登录密码</label>
-            <div class="pwd-wrap">
-              <input type="password" id="editCfPassword" placeholder="Cloudflare 登录密码">
-              <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+        <div id="accInfoBody" class="acc-block-body">
+          <div class="modal-body-grid" style="margin-bottom: 8px;">
+            <div class="form-group">
+              <label>CF 登录账号</label>
+              <input type="text" id="editCfAccount" placeholder="Cloudflare 登录邮箱或用户名">
             </div>
-          </div>
-          <div class="form-group">
-            <label>对应邮箱登录密码</label>
-            <div class="pwd-wrap">
-              <input type="password" id="editEmailPassword" placeholder="注册邮箱登录密码">
-              <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>API Key (Global API Key，可选)</label>
-            <div class="pwd-wrap">
-              <input type="password" id="editApiKey" placeholder="Global API Key">
-              <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 保留：部署使用 / 查询使用 下拉选择区 -->
-        <div class="token-role-bar">
-          <div class="token-role-item">
-            <label>🚀 部署使用</label>
-            <select id="selectDeployToken"></select>
-            <div id="deployCustomTokenWrap" class="token-custom-wrap">
+            <div class="form-group">
+              <label>CF 登录密码</label>
               <div class="pwd-wrap">
-                <input type="password" id="inputDeployCustomToken" placeholder="输入临时部署 API Token">
+                <input type="password" id="editCfPassword" placeholder="Cloudflare 登录密码">
+                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>对应邮箱登录密码</label>
+              <div class="pwd-wrap">
+                <input type="password" id="editEmailPassword" placeholder="注册邮箱登录密码">
+                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Account ID (必填)</label>
+              <input type="text" id="editAccountId" placeholder="32位字符ID">
+            </div>
+            <div class="form-group modal-full">
+              <label>API Key (Global API Key，可选)</label>
+              <div class="pwd-wrap">
+                <input type="password" id="editApiKey" placeholder="Global API Key">
                 <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
               </div>
             </div>
           </div>
-          <div class="token-role-item">
-            <label>📊 查询使用（用量统计）</label>
-            <select id="selectQueryToken"></select>
-            <div id="queryCustomTokenWrap" class="token-custom-wrap">
-              <div class="pwd-wrap">
-                <input type="password" id="inputQueryCustomToken" placeholder="输入临时查询 API Token">
-                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+
+          <!-- API Token 区（完整保留改进） -->
+          <div style="border-top: 1px dashed #e2e8f0; padding-top: 10px; margin-top: 4px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <label style="font-size:12.5px; font-weight:600; color:#334155;">🔑 API Token 区</label>
+              <button type="button" id="btnAddApiToken" class="btn-secondary" style="padding:4px 10px; font-size:12px;">➕ 新增 Token</button>
+            </div>
+
+            <div class="token-role-bar">
+              <div class="token-role-item">
+                <label>🚀 部署使用</label>
+                <select id="selectDeployToken"></select>
+                <div id="deployCustomTokenWrap" class="token-custom-wrap">
+                  <div class="pwd-wrap">
+                    <input type="password" id="inputDeployCustomToken" placeholder="输入临时部署 API Token">
+                    <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+                  </div>
+                </div>
               </div>
+              <div class="token-role-item">
+                <label>📊 查询使用（用量统计）</label>
+                <select id="selectQueryToken"></select>
+                <div id="queryCustomTokenWrap" class="token-custom-wrap">
+                  <div class="pwd-wrap">
+                    <input type="password" id="inputQueryCustomToken" placeholder="输入临时查询 API Token">
+                    <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="apiTokenList"></div>
+          </div>
+
+          <!-- 绑定的域名区（默认收起） -->
+          <div class="sub-acc-block">
+            <div class="sub-acc-header" data-acc-target="boundDomainsSubBody">
+              <span>🌐 绑定的域名区（点击添加并勾选需在“域名设置”中显示的域名）</span>
+              <span class="acc-arrow">▼</span>
+            </div>
+            <div id="boundDomainsSubBody" class="sub-acc-body">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:12px; color:#64748b;">勾选“显示”后，该域名将出现在下方“域名设置 -> 组项目域名”列表中</span>
+                <button type="button" id="btnAddBoundDomain" class="btn-secondary" style="padding:4px 10px; font-size:12px;">➕ 添加域名</button>
+              </div>
+              <div id="boundDomainList"></div>
             </div>
           </div>
         </div>
-
-        <div id="apiTokenList"></div>
       </div>
 
-      <!-- 域名设置（恢复为直接展开的紧凑布局） -->
-      <div class="panel-box">
-        <div class="panel-box-title">
-          <span>🌐 域名设置</span>
-          <button type="button" id="btnAddBoundDomain" class="btn-secondary" style="padding:4px 10px; font-size:12px;">➕ 添加域名</button>
+      <!-- 域名设置折叠块 -->
+      <div class="acc-block">
+        <div class="acc-block-header" data-acc-target="domainSettingsBody">
+          <span>🌍 域名设置（组项目域名多选与 CF域名开关）</span>
+          <span class="acc-arrow">▼</span>
         </div>
-        <div id="boundDomainList" style="margin-bottom: 8px;"></div>
-        <div class="form-group" style="margin-bottom: 10px;">
-          <label>组项目域名（勾选设为“使用”，未勾选则为“备用”）</label>
-          <div id="groupDomainSelectList" class="domain-select-list"></div>
-        </div>
-        <div class="form-group" style="margin-bottom: 0;">
-          <label style="display:flex; align-items:center; cursor:pointer; color:#1e293b; margin-bottom:0;">
-            <input type="checkbox" id="editAccCfDomain"> 启用 CF域名（Worker 部署时开启 workers.dev：Production 开启，Preview 关闭）
-          </label>
+        <div id="domainSettingsBody" class="acc-block-body">
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label style="font-size:12.5px; font-weight:600; color:#334155;">组项目域名（从上方勾选“显示”的域名中选择多个设为“使用”，未勾选则为“备用”）</label>
+            <div id="groupDomainSelectList" class="domain-select-list"></div>
+          </div>
+          <div class="form-group" style="margin-bottom: 0; border-top: 1px dashed #e2e8f0; padding-top: 10px;">
+            <label style="display:flex; align-items:center; cursor:pointer; color:#1e293b;">
+              <input type="checkbox" id="editAccCfDomain"> 启用 CF域名（Worker 部署时开启 workers.dev：Production 开启，Preview 关闭；取消则全部关闭）
+            </label>
+          </div>
         </div>
       </div>
 
-      <!-- 附加全局项目（恢复原版双列平铺） -->
-      <div class="modal-body-grid">
-        <div class="form-group">
-          <label>🚀 附加全局 Workers</label>
+      <!-- 附加全局 Workers 独立折叠块 -->
+      <div class="acc-block">
+        <div class="acc-block-header" data-acc-target="accAttachWorkerBody">
+          <span>🚀 附加全局 Workers</span>
+          <span class="acc-arrow">▼</span>
+        </div>
+        <div id="accAttachWorkerBody" class="acc-block-body active">
           <div class="attach-box" id="attachWorkerList"></div>
         </div>
-        <div class="form-group">
-          <label>📄 附加全局 Pages</label>
+      </div>
+
+      <!-- 附加全局 Pages 独立折叠块 -->
+      <div class="acc-block">
+        <div class="acc-block-header" data-acc-target="accAttachPageBody">
+          <span>📄 附加全局 Pages</span>
+          <span class="acc-arrow">▼</span>
+        </div>
+        <div id="accAttachPageBody" class="acc-block-body active">
           <div class="attach-box" id="attachPageList"></div>
         </div>
       </div>
 
-      <!-- 账户级通用环境变量 -->
-      <div class="form-group" style="border-top: 1px dashed var(--border); padding-top: 12px; margin-top: 4px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-          <label style="font-weight:600; color:#1e293b; margin-bottom:0;">⚙️ 账户级通用环境变量 (附加ENV)</label>
-          <button type="button" id="btnAddAccEnv" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;">➕ 添加变量</button>
+      <!-- 附加项目分组提示折叠块（由全局项目分组自动匹配） -->
+      <div class="acc-block">
+        <div class="acc-block-header" data-acc-target="accAttachGroupBody">
+          <span>📦 关联项目分组（自动匹配已附加的 Worker 与 Pages）</span>
+          <span class="acc-arrow">▼</span>
         </div>
-        <div id="editAccEnvList"></div>
+        <div id="accAttachGroupBody" class="acc-block-body">
+          <div id="attachGroupHintList" style="font-size:12px; color:#64748b;">勾选下方 Workers 与 Pages 后，若某“项目分组”包含的项目均已附加到本组，该分组会自动出现在常用部署的“项目分组”列中。</div>
+        </div>
+      </div>
+
+      <div class="form-group" style="border-top: 1px dashed var(--border); padding-top: 12px; margin-top: 5px;">
+        <label style="font-weight:600; color:#1e293b;">⚙️ 账户级通用环境变量 (附加ENV)</label>
+        <div id="editAccEnvList" style="margin-top:8px;"></div>
+        <button id="btnAddAccEnv" class="btn-secondary" style="padding: 5px 12px; font-size: 12px; margin-top: 5px;">➕ 添加变量</button>
       </div>
 
       <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:15px;">
@@ -3390,32 +3486,30 @@ function getAccountsPage() {
       <h3 id="projModalTitle" style="margin-bottom:15px;">编辑全局项目</h3>
       <input type="hidden" id="editProjType" value="worker">
       <input type="hidden" id="editProjId" value="">
-      <div class="modal-body-grid">
-        <div class="form-group">
-          <label>项目名称 (必填)</label>
-          <input type="text" id="editProjName" placeholder="Worker脚本名 或 Pages项目名">
-        </div>
-        <div class="form-group">
-          <label>项目子域名 (可选)</label>
-          <input type="text" id="editProjSubdomain" placeholder="如：api 或 sub.api">
-        </div>
-        <div class="form-group modal-full">
-          <label>代码源地址 (可选，留空用默认，支持相对前缀路径)</label>
-          <input type="text" id="editProjUrl" placeholder="https://... 或 _worker.js">
-        </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label>项目名称 (必填)</label>
+        <input type="text" id="editProjName" placeholder="Worker脚本名 或 Pages项目名">
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label>代码源地址 (可选，留空用默认，支持相对前缀路径)</label>
+        <input type="text" id="editProjUrl" placeholder="https://... 或 _worker.js">
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label>项目子域名 (可选，作为完整自定义域的前部；留空则部署时不绑定自定义域名)</label>
+        <input type="text" id="editProjSubdomain" placeholder="如：api 或 sub.api">
       </div>
 
-      <div class="panel-box">
-        <div class="panel-box-title">
-          <span>🗄️ 绑定 KV 命名空间 (支持多个)</span>
+      <div class="form-group" style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; margin-bottom:12px; background:#fafbfc;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label style="font-weight:600; color:#1e293b; margin-bottom:0;">🗄️ 绑定 KV 命名空间 (支持多个)</label>
           <button type="button" id="btnAddProjKv" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;">➕ 增加 KV</button>
         </div>
         <div id="editProjKvList"></div>
       </div>
 
-      <div class="panel-box">
-        <div class="panel-box-title">
-          <span>🔑 项目独立环境变量 (ENV)</span>
+      <div class="form-group" style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; margin-bottom:12px; background:#fafbfc;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label style="font-weight:600; color:#1e293b; margin-bottom:0;">🔑 项目独立环境变量 (ENV)</label>
           <button type="button" id="btnAddProjEnv" class="btn-secondary" style="padding: 4px 10px; font-size: 12px;">➕ 添加环境变量</button>
         </div>
         <div id="editProjEnvList"></div>
@@ -3442,7 +3536,7 @@ function getAccountsPage() {
         <label>分组名称 (必填)</label>
         <input type="text" id="editGroupName" placeholder="例如：核心代理套件 / 业务全套">
       </div>
-      <div class="modal-body-grid">
+      <div class="modal-body-grid" style="margin-bottom: 12px;">
         <div class="form-group">
           <label>🚀 选择包含的 Workers</label>
           <div class="attach-box" id="groupSelectWorkers"></div>
@@ -3602,6 +3696,21 @@ function getAccountsPage() {
       return { domains, selectedDomains: Array.from(new Set(selectedDomains)) };
     }
 
+    function setupAccordions() {
+      document.querySelectorAll('.acc-block-header, .sub-acc-header, .zone-header').forEach(hdr => {
+        hdr.onclick = function (e) {
+          if (e.target.closest('button') || e.target.closest('input')) return;
+          const targetId = this.dataset.accTarget;
+          const body = document.getElementById(targetId);
+          if (!body) return;
+          const next = !body.classList.contains('active');
+          body.classList.toggle('active', next);
+          const arrow = this.querySelector('.acc-arrow');
+          if (arrow) arrow.textContent = next ? '▲' : '▼';
+        };
+      });
+    }
+
     async function loadData() {
       const res = await fetch('/api/accounts');
       const data = await res.json();
@@ -3621,6 +3730,7 @@ function getAccountsPage() {
       renderGlobalProjectGroups();
       renderGlobalProjects('worker');
       renderGlobalProjects('page');
+      setupAccordions();
     }
 
     function renderAccountsList() {
@@ -3687,7 +3797,7 @@ function getAccountsPage() {
       if ((await res.json()).success) loadData();
     }
 
-    // ==================== 账户信息 - API Token 区（完整保留） ====================
+    // ==================== 账户弹窗：Token 角色选择与左侧状态徽章 ====================
     function collectCurrentTokenRows() {
       const rows = [];
       document.querySelectorAll('#apiTokenList .token-row').forEach((row, idx) => {
@@ -3782,7 +3892,7 @@ function getAccountsPage() {
     document.getElementById('selectDeployToken').addEventListener('change', () => syncTokenRoleSelectsAndBadges(true));
     document.getElementById('selectQueryToken').addEventListener('change', () => syncTokenRoleSelectsAndBadges(true));
 
-    // ==================== 域名设置与组项目域名多选 ====================
+    // ==================== 账号弹窗：绑定的域名区与组项目域名多选 ====================
     function syncGroupDomainSelectList(presetSelected = null) {
       const listEl = document.getElementById('groupDomainSelectList');
       const prevSelected = Array.isArray(presetSelected)
@@ -3799,16 +3909,18 @@ function getAccountsPage() {
       });
 
       if (visibleDomains.length === 0) {
-        listEl.innerHTML = '<span style="font-size:12px; color:#94a3b8;">暂无已勾选“显示”的域名</span>';
+        listEl.innerHTML = '<div style="font-size:12px; color:#94a3b8; text-align:center; padding:8px;">暂无已勾选“显示”的域名，请先在上方“绑定的域名区”添加并勾选“显示”</div>';
         return;
       }
 
       listEl.innerHTML = visibleDomains.map(dom => {
         const isUsed = prevSelected.has(dom);
         return '<label class="domain-select-item ' + (isUsed ? 'used' : '') + '">' +
-          '<input type="checkbox" class="grp-dom-cb" value="' + escapeHtml(dom) + '"' + (isUsed ? ' checked' : '') + '>' +
-          '<span>' + escapeHtml(dom) + '</span>' +
-          '<span class="grp-dom-state" style="font-size:11px; font-weight:600; color:' + (isUsed ? '#059669' : '#64748b') + ';">(' + (isUsed ? '使用' : '备用') + ')</span>' +
+          '<span style="display:flex; align-items:center; gap:6px; font-weight:500;">' +
+            '<input type="checkbox" class="grp-dom-cb" value="' + escapeHtml(dom) + '"' + (isUsed ? ' checked' : '') + '>' +
+            '<span>' + escapeHtml(dom) + '</span>' +
+          '</span>' +
+          '<span class="grp-dom-state" style="font-size:11px; font-weight:600; color:' + (isUsed ? '#059669' : '#64748b') + ';">' + (isUsed ? '使用' : '备用') + '</span>' +
         '</label>';
       }).join('');
 
@@ -3818,7 +3930,7 @@ function getAccountsPage() {
           const st = item ? item.querySelector('.grp-dom-state') : null;
           if (item) item.classList.toggle('used', this.checked);
           if (st) {
-            st.textContent = this.checked ? '(使用)' : '(备用)';
+            st.textContent = this.checked ? '使用' : '备用';
             st.style.color = this.checked ? '#059669' : '#64748b';
           }
         });
@@ -3861,6 +3973,23 @@ function getAccountsPage() {
         '<button type="button" class="btn-icon del-acc-env" style="color:#e74c3c;" title="删除">' + ICONS_HTML.del + '</button>';
       div.querySelector('.del-acc-env').addEventListener('click', () => div.remove());
       document.getElementById('editAccEnvList').appendChild(div);
+    }
+
+    function updateAttachGroupHint() {
+      const selW = new Set(Array.from(document.querySelectorAll('.att-w-cb:checked')).map(cb => cb.value));
+      const selP = new Set(Array.from(document.querySelectorAll('.att-p-cb:checked')).map(cb => cb.value));
+      const matched = (projectGroups || []).filter(g => {
+        const wOk = (g.workerIds || []).every(id => selW.has(id));
+        const pOk = (g.pageIds || []).every(id => selP.has(id));
+        return wOk && pOk && ((g.workerIds && g.workerIds.length) || (g.pageIds && g.pageIds.length));
+      });
+      const box = document.getElementById('attachGroupHintList');
+      if (!box) return;
+      if (matched.length === 0) {
+        box.textContent = '当前未匹配完整项目分组。勾选下方 Workers 与 Pages 后，若某分组内项目均已附加，将自动在部署页“项目分组”列显示。';
+      } else {
+        box.innerHTML = '已自动匹配分组：' + matched.map(g => '<span class="badge badge-show" style="margin-right:4px;">' + escapeHtml(g.name) + '</span>').join('');
+      }
     }
 
     function openAccountModal(index) {
@@ -3914,9 +4043,24 @@ function getAccountsPage() {
         '<label class="attach-item"><input type="checkbox" class="att-p-cb" value="' + escapeHtml(p.id) + '"' + (attP.has(p.id) ? ' checked' : '') + '> ' + escapeHtml(p.name) + '</label>'
       ).join('') : '<div style="color:#94a3b8; font-size:12px; text-align:center; padding:12px;">暂无全局 Pages</div>';
 
+      wBox.querySelectorAll('.att-w-cb').forEach(cb => cb.addEventListener('change', updateAttachGroupHint));
+      pBox.querySelectorAll('.att-p-cb').forEach(cb => cb.addEventListener('change', updateAttachGroupHint));
+      updateAttachGroupHint();
+
       const envListEl = document.getElementById('editAccEnvList');
       envListEl.innerHTML = '';
       if (Array.isArray(acc.envs)) acc.envs.forEach(e => addAccEnvRow(e.name, e.value, e.action));
+
+      document.getElementById('accInfoBody').classList.remove('active');
+      document.getElementById('boundDomainsSubBody').classList.remove('active');
+      document.getElementById('domainSettingsBody').classList.remove('active');
+      document.getElementById('accAttachGroupBody').classList.remove('active');
+      document.querySelectorAll('#accountModal .acc-block-header, #accountModal .sub-acc-header').forEach(hdr => {
+        const body = document.getElementById(hdr.dataset.accTarget);
+        const arrow = hdr.querySelector('.acc-arrow');
+        if (arrow && body) arrow.textContent = body.classList.contains('active') ? '▲' : '▼';
+      });
+      setupAccordions();
 
       document.getElementById('accountModal').classList.add('active');
     }
@@ -4013,9 +4157,11 @@ function getAccountsPage() {
       }
     });
 
-    // ==================== 全局项目分组管理 ====================
+    // ==================== 全局项目分组独立分区 ====================
     function renderGlobalProjectGroups() {
       const box = document.getElementById('globalGroupList');
+      const countEl = document.getElementById('zoneGroupCount');
+      if (countEl) countEl.textContent = String(projectGroups.length);
       box.innerHTML = '';
       if (!projectGroups.length) {
         box.innerHTML = '<div style="color:#94a3b8; font-size:12px; text-align:center; padding:12px;">暂无项目分组</div>';
@@ -4082,10 +4228,13 @@ function getAccountsPage() {
       await saveGlobalProjects();
     });
 
-    // ==================== 全局 Worker / Pages 项目管理 ====================
+    // ==================== 全局 Worker / Pages 独立分区 ====================
     function renderGlobalProjects(type) {
-      const list = type === 'worker' ? workerProjects : pageProjects;
-      const box = document.getElementById(type === 'worker' ? 'globalWorkerList' : 'globalPageList');
+      const isWorker = type === 'worker';
+      const list = isWorker ? workerProjects : pageProjects;
+      const box = document.getElementById(isWorker ? 'globalWorkerList' : 'globalPageList');
+      const countEl = document.getElementById(isWorker ? 'zoneWorkerCount' : 'zonePagesCount');
+      if (countEl) countEl.textContent = String(list.length);
       box.innerHTML = '';
       if (!list.length) {
         box.innerHTML = '<div style="color:#94a3b8; font-size:12px; text-align:center; padding:12px;">暂无项目</div>';
