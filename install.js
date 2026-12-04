@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612021200"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041530"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1812,6 +1812,7 @@ function getMainPage() {
         <div class="accordion-header" data-target="pagesPanel"><span>📄 Pages 部署</span><span class="arrow">▼</span></div>
         <div id="pagesPanel" class="accordion-content">
           <div class="form-group"><label>ZIP 文件地址</label><input type="url" id="pagesZipUrl" value="https://raw.githubusercontent.com/Agedmonk/cfcode/refs/heads/main/worker.zip"></div>
+          <div class="form-group"><label>自定义域（可选，完整域名）</label><input type="text" id="pagesCustomDomain" placeholder="例如：pages.example.com（留空不绑定）"></div>
           <button id="btnDeployPages" class="btn-primary action-btn">开始部署 Pages</button>
         </div>
       </div>
@@ -2045,7 +2046,9 @@ function getMainPage() {
         const apiToken = document.getElementById('apiToken').value.trim();
         const name = document.getElementById('projectName').value.trim();
         const src = document.getElementById(type === 'worker' ? 'workerCodeUrl' : 'pagesZipUrl').value.trim();
-        const customDomain = type === 'worker' ? document.getElementById('workerCustomDomain').value.trim() : '';
+        const customDomain = type === 'worker'
+		  ? document.getElementById('workerCustomDomain').value.trim()
+		  : document.getElementById('pagesCustomDomain').value.trim();				
         const enableCfDomain = type === 'worker' ? document.getElementById('workerEnableCfDomain').checked : false;
         if (!accountId || !apiToken || !name) return alert('请填写必填项');
 
@@ -2078,12 +2081,16 @@ function getMainPage() {
           ? {
               accountId, apiToken,
               kvBinding: firstKv.binding, kvName: firstKv.name, kvAction: firstKv.action, kvs,
-              workerName: name, codeUrl: src, envs, customDomain, cfDomain: enableCfDomain, triggerSource: '单次部署'
+              workerName: name, codeUrl: src, envs, customDomain,
+              subdomain: customDomain && customDomain.includes('.') ? customDomain.split('.')[0] : '',
+              cfDomain: enableCfDomain, triggerSource: '单次部署'
             }
           : {
               accountId, apiToken,
               kvBinding: firstKv.binding, kvName: firstKv.name, kvAction: firstKv.action, kvs,
-              projectName: name, zipUrl: src, envs, triggerSource: '单次部署'
+              projectName: name, zipUrl: src, envs, customDomain,
+              subdomain: customDomain && customDomain.includes('.') ? customDomain.split('.')[0] : '',
+              triggerSource: '单次部署'
             };
 
         const res = await fetch(type === 'worker' ? '/api/deploy-worker' : '/api/deploy-pages', {
