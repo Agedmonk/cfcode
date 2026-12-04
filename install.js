@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041622"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041633"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4651,6 +4651,7 @@ function getAccountsPage() {
         selectedDomains,
         domain: domainSummary,
         cfDomain,
+		showCfUsage,
         show: accountShown,
         envs: getEnvs('accEnvList'),
         attachedWorkers: Array.from(wSet),
