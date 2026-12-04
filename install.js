@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041700"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041703"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2480,7 +2480,7 @@ function getDashboardPage() {
         const activePages = getGroupAttachedProjects(account, 'page');
         const usedDomains = getUsedDomainsForAccount(account);
         const descBadge = account.description ? '<span class="account-desc-tag">' + escapeHtml(account.description) + '</span>' : '';
-        const domainBadge = usedDomains.length > 0 ? '<span class="account-domain-tag">使用域名: ' + escapeHtml(usedDomains.join(', ')) + '</span>' : '';
+        const domainBadge = usedDomains.length > 0 ? '<span class="account-domain-tag">' + escapeHtml(usedDomains.join(', ')) + '</span>' : '';
         const cfBadge = account.cfDomain === true
           ? '<span class="account-cf-tag on">CF域名: 开启(Prod开/Prev关)</span>'
           : '<span class="account-cf-tag off">CF域名: 关闭</span>';
