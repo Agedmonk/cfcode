@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041633"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041639"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2279,7 +2279,9 @@ function getDashboardPage() {
     .cf-monitor-box { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
     .cf-monitor-box.active { display: block; }
 	
-	.cf-usage-box { display: inline-flex; flex-direction: column; vertical-align: middle; margin-left: 8px; min-width: 148px; }
+	.cf-usage-box { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; margin-left: 8px; }
+    .cf-usage-label { font-size: 11px; color: #334155; font-weight: 500; white-space: nowrap; }
+    .cf-usage-inner { display: inline-flex; flex-direction: column; min-width: 148px; }
     .cf-usage-bar { width: 100%; height: 8px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 999px; overflow: hidden; display: flex; }
     .cf-usage-worker { height: 100%; background: #10b981; transition: width 0.3s ease; }
     .cf-usage-pages { height: 100%; background: #3b82f6; transition: width 0.3s ease; }
@@ -2485,11 +2487,14 @@ function getDashboardPage() {
 		  
 		const usageHtml = account.showCfUsage === true
           ? '<span class="cf-usage-box" data-usage-acc="' + accIndex + '">' +
-              '<span class="cf-usage-bar" title="绿: Worker用量 | 蓝: Pages用量 | 白: 剩余用量">' +
-                '<span class="cf-usage-worker" style="width:0%;"></span>' +
-                '<span class="cf-usage-pages" style="width:0%;"></span>' +
+              '<span class="cf-usage-label">Cloudflare用量: </span>' +
+              '<span class="cf-usage-inner">' +
+                '<span class="cf-usage-bar" title="绿: Worker用量 | 蓝: Pages用量 | 白: 剩余用量">' +
+                  '<span class="cf-usage-worker" style="width:0%;"></span>' +
+                  '<span class="cf-usage-pages" style="width:0%;"></span>' +
+                '</span>' +
+                '<span class="cf-usage-text">加载用量中...</span>' +
               '</span>' +
-              '<span class="cf-usage-text">加载用量中...</span>' +
             '</span>'
           : '';
 		  
