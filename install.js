@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041338"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041356"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -61,8 +61,6 @@ export default {
     if (path === "/api/deploy-worker" && request.method === "POST") return handleDeployWorker(request, env);
     if (path === "/api/deploy-pages" && request.method === "POST") return handleDeployPages(request, env);
     if (path === "/api/config" && request.method === "POST") return handleSaveConfig(request, env);
-    if (path === "/api/usage" && request.method === "GET") return handleGetUsage(url, env);
-    if (path === "/api/accounts/usage-aliases" && request.method === "POST") return handleSaveUsageAliases(request, env);
 
     if (path === "/api/records") {
       if (request.method === "GET") return handleGetRecords(env);
@@ -110,7 +108,6 @@ const DEFAULT_PAGES_ZIP_URL = "https://raw.githubusercontent.com/Agedmonk/cfcode
 const ACCOUNTS_KEY = "accounts";
 const DEPLOY_RECORDS_KEY = "deploy_records";
 const MAX_DEPLOY_RECORDS = 200;
-const DAILY_REQUEST_QUOTA = 100000;
 
 // ==================== 工具函数 ====================
 function formatBeijingTime(date = new Date()) {
@@ -160,6 +157,20 @@ function normalizeProjectGroups(groups = []) {
     }));
 }
 
+function normalizeQuotaProjectLabels(rawLabels = []) {
+  if (!Array.isArray(rawLabels)) return [];
+  return rawLabels
+    .filter(item => item && typeof item === "object")
+    .map((item, idx) => ({
+      id: String(item.id || `qlbl_${Date.now()}_${idx}`),
+      projectType: item.projectType === "page" ? "page" : "worker",
+      projectName: String(item.projectName || item.name || "").trim(),
+      alias: String(item.alias || item.label || "").trim(),
+      dailyQuota: Number.isFinite(Number(item.dailyQuota)) && Number(item.dailyQuota) > 0 ? Number(item.dailyQuota) : 100000
+    }))
+    .filter(item => item.projectName || item.alias);
+}
+
 function normalizeCustomDomainsList(rawDomains) {
   if (!Array.isArray(rawDomains)) return [];
   return rawDomains.map((item, idx) => {
@@ -177,25 +188,50 @@ function normalizeCustomDomainsList(rawDomains) {
   }).filter(d => d && d.domain);
 }
 
+function normalizeTokenUsageType(rawType, name = "") {
+  if (rawType === "deploy" || rawType === "query" || rawType === "other") return rawType;
+  const n = String(name || "").toLowerCase();
+  if (n.includes("查") || n.includes("query") || n.includes("读") || n.includes("read") || n.includes("用量")) return "query";
+  if (n.includes("部") || n.includes("deploy") || n.includes("写") || n.includes("write")) return "deploy";
+  return "deploy";
+}
+
 function normalizeApiTokensList(rawTokens, fallbackToken = "") {
   if (Array.isArray(rawTokens) && rawTokens.length > 0) {
     const list = rawTokens.map((item, idx) => {
       if (typeof item === "string") {
-        return { id: `tok_${idx}`, name: `Token ${idx + 1}`, value: item.trim(), active: idx === 0 };
+        return {
+          id: `tok_${idx}`,
+          name: `Token ${idx + 1}`,
+          value: item.trim(),
+          active: idx === 0,
+          usageType: "deploy",
+          statusLabel: "正常"
+        };
       }
       if (!item || typeof item !== "object") return null;
+      const tName = String(item.name || `Token ${idx + 1}`).trim();
       return {
         id: String(item.id || `tok_${idx}_${Math.random().toString(36).slice(2, 6)}`),
-        name: String(item.name || `Token ${idx + 1}`).trim(),
+        name: tName,
         value: String(item.value || item.token || "").trim(),
-        active: item.active === true
+        active: item.active === true,
+        usageType: normalizeTokenUsageType(item.usageType || item.purpose || item.role, tName),
+        statusLabel: String(item.statusLabel || item.statusTag || (String(item.value || item.token || "").trim() ? "有效" : "待填")).trim()
       };
     }).filter(t => t && (t.name || t.value));
     if (list.length > 0 && !list.some(t => t.active)) list[0].active = true;
     return list;
   }
   if (String(fallbackToken || "").trim()) {
-    return [{ id: "tok_default", name: "默认 Token", value: String(fallbackToken).trim(), active: true }];
+    return [{
+      id: "tok_default",
+      name: "默认 Token",
+      value: String(fallbackToken).trim(),
+      active: true,
+      usageType: "deploy",
+      statusLabel: "有效"
+    }];
   }
   return [];
 }
@@ -203,354 +239,8 @@ function normalizeApiTokensList(rawTokens, fallbackToken = "") {
 function getActiveApiToken(acc) {
   if (!acc) return "";
   const list = normalizeApiTokensList(acc.apiTokens, acc.token || "");
-  const active = list.find(t => t.active) || list[0];
+  const active = list.find(t => t.active && (t.usageType === "deploy" || !t.usageType)) || list.find(t => t.active) || list[0];
   return active ? active.value : (acc.token || "");
-}
-
-function resolveAccountDeployToken(acc) {
-  if (!acc) return "";
-  if (acc.deployTokenId === "__other__") {
-    return String(acc.tempDeployToken || "").trim();
-  }
-  const tokens = normalizeApiTokensList(acc.apiTokens, acc.token || "");
-  if (acc.deployTokenId) {
-    const found = tokens.find(t => t.id === acc.deployTokenId);
-    if (found && found.value) return found.value;
-  }
-  return getActiveApiToken(acc);
-}
-
-function resolveAccountQueryToken(acc) {
-  if (!acc) return "";
-  if (acc.queryTokenId === "__other__") {
-    return String(acc.tempQueryToken || "").trim();
-  }
-  const tokens = normalizeApiTokensList(acc.apiTokens, acc.token || "");
-  if (acc.queryTokenId) {
-    const found = tokens.find(t => t.id === acc.queryTokenId);
-    if (found && found.value) return found.value;
-  }
-  return getActiveApiToken(acc);
-}
-
-function normalizeUsageAliasesMap(rawAliases) {
-  const map = {};
-  if (rawAliases && typeof rawAliases === "object" && !Array.isArray(rawAliases)) {
-    Object.entries(rawAliases).forEach(([k, v]) => {
-      const key = String(k || "").trim();
-      const val = String(v ?? "").trim();
-      if (key && val) map[key] = val;
-    });
-  }
-  return map;
-}
-
-// ==================== 用量查询与项目别名解析（参考 worker用量仪表板.js） ====================
-async function fetchCfProjectMap(accountId, apiToken) {
-  const headers = {
-    'Authorization': `Bearer ${apiToken}`,
-    'Content-Type': 'application/json'
-  };
-  const map = {};
-
-  const fetchAll = async (baseUrl) => {
-    let page = 1;
-    let all = [];
-    while (true) {
-      try {
-        const res = await fetchWithTimeout(`${baseUrl}&page=${page}`, { headers }, 12000);
-        if (!res.ok) break;
-        const data = await res.json();
-        const results = data.result || [];
-        all = all.concat(results);
-        const info = data.result_info;
-        if (info && info.page < info.total_pages) {
-          page++;
-        } else {
-          break;
-        }
-      } catch (e) {
-        break;
-      }
-    }
-    return all;
-  };
-
-  try {
-    const [wList, pList] = await Promise.all([
-      fetchAll(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts?per_page=50`),
-      fetchAll(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects?per_page=50`)
-    ]);
-
-    wList.forEach(w => {
-      const id = w.id || w.script || w.name;
-      const name = w.name || w.script || w.id;
-      if (id) map[String(id)] = String(name);
-      if (name) map[String(name)] = String(name);
-    });
-
-    pList.forEach(p => {
-      const id = p.id || p.project_id || p.uid;
-      const name = p.name || p.project_name || p.slug;
-      const slug = p.slug || p.name;
-      if (id) map[String(id)] = String(name);
-      if (slug) map[String(slug)] = String(name);
-      if (name) map[String(name)] = String(name);
-    });
-  } catch (e) {
-    console.error("拉取项目列表失败:", e);
-  }
-  return map;
-}
-
-function resolveUsageProjectName(rawName, projectMap, aliasMap) {
-  if (!rawName) return "未知项目";
-
-  if (aliasMap && aliasMap[rawName]) return aliasMap[rawName];
-
-  const nameStr = String(rawName);
-
-  if (projectMap) {
-    if (projectMap[nameStr]) return projectMap[nameStr];
-
-    const m = nameStr.match(/(\d{4,})/);
-    if (m && projectMap[m[1]]) {
-      const envLabel = nameStr.endsWith('-preview') ? " (预览)" : (nameStr.endsWith('-production') ? " (生产)" : "");
-      return projectMap[m[1]] + envLabel;
-    }
-
-    if (nameStr.includes('--')) {
-      const parts = nameStr.split('--');
-      const slugWithEnv = parts[parts.length - 1];
-      let cleanSlug = slugWithEnv;
-      let envLabel = "";
-
-      if (cleanSlug.endsWith('-production')) {
-        cleanSlug = cleanSlug.replace('-production', '');
-        envLabel = " (生产)";
-      } else if (cleanSlug.endsWith('-preview')) {
-        cleanSlug = cleanSlug.replace('-preview', '');
-        envLabel = " (预览)";
-      }
-
-      if (projectMap[cleanSlug]) return projectMap[cleanSlug] + envLabel;
-    }
-  }
-
-  let cleaned = nameStr;
-  if (cleaned.startsWith('pages-worker--')) {
-    cleaned = cleaned.replace('pages-worker--', '');
-    let envLabel = "";
-    if (cleaned.endsWith('-production')) {
-      cleaned = cleaned.replace('-production', '');
-      envLabel = " (生产)";
-    } else if (cleaned.endsWith('-preview')) {
-      cleaned = cleaned.replace('-preview', '');
-      envLabel = " (预览)";
-    }
-    return cleaned + envLabel;
-  }
-
-  return nameStr;
-}
-
-async function fetchAccountUsageStats(userId, apiKey, aliasMap = {}, rawOnly = false) {
-  const defaultReturn = {
-    workerCount: null,
-    pagesCount: null,
-    totalCount: null,
-    workersDetails: [],
-    pagesDetails: [],
-    debugInfo: ""
-  };
-  if (!userId || !apiKey) return defaultReturn;
-
-  const now = new Date();
-  const startOfTodayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0)).toISOString();
-  const endTimeUtc = now.toISOString();
-
-  const fetchGQL = async (q) => {
-    try {
-      const res = await fetchWithTimeout('https://api.cloudflare.com/client/v4/graphql', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({ query: q })
-      }, 15000);
-      return await res.json();
-    } catch (e) {
-      return { errors: [{ message: e.message }] };
-    }
-  };
-
-  const queryTotals = `
-    query {
-      viewer {
-        accounts(filter: {accountTag: "${userId}"}) {
-          pages: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { sum { requests } }
-          workers: workersInvocationsAdaptive(limit: 10000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { sum { requests } }
-        }
-      }
-    }
-  `;
-
-  const [resTotals, projectMap] = await Promise.all([
-    fetchGQL(queryTotals),
-    rawOnly ? Promise.resolve({}) : fetchCfProjectMap(userId, apiKey)
-  ]);
-
-  if (resTotals.errors || !resTotals.data) {
-    return { ...defaultReturn, debugInfo: "基础查询失败" };
-  }
-
-  const acc = resTotals.data.viewer?.accounts?.[0];
-  const sum = (a) => a?.reduce((t, i) => t + (i?.sum?.requests || 0), 0) || 0;
-
-  const workerCount = sum(acc?.workers);
-  const pagesCount = sum(acc?.pages);
-  const totalCount = workerCount + pagesCount;
-
-  let workersData = [];
-  let pagesData = [];
-  const debugErrors = [];
-
-  if (workerCount > 0) {
-    let resW = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: workersInvocationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { scriptName } sum { requests } } } } }`);
-    if (resW.errors) {
-      resW = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: workersInvocationsGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { scriptName } sum { requests } } } } }`);
-    }
-    if (resW.errors) {
-      debugErrors.push("Worker明细受限");
-    } else if (resW.data?.viewer?.accounts?.[0]?.details) {
-      workersData = resW.data.viewer.accounts[0].details;
-    }
-  }
-
-  if (pagesCount > 0) {
-    let resP = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { projectName } sum { requests } } } } }`);
-    if (resP.errors || !resP.data?.viewer?.accounts?.[0]?.details) {
-      resP = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { scriptName } sum { requests } } } } }`);
-    }
-    if (resP.errors) {
-      debugErrors.push("Pages明细受限");
-    } else if (resP.data?.viewer?.accounts?.[0]?.details) {
-      pagesData = resP.data.viewer.accounts[0].details;
-    }
-  }
-
-  let workersDetails = [];
-  let pagesDetails = [];
-  const processedPages = new Set();
-
-  if (pagesData.length > 0) {
-    pagesData.forEach(d => {
-      const raw = d?.dimensions?.projectName || d?.dimensions?.scriptName || '未知_Pages';
-      processedPages.add(raw);
-      pagesDetails.push({
-        rawName: raw,
-        name: rawOnly ? raw : resolveUsageProjectName(raw, projectMap, aliasMap),
-        count: d?.sum?.requests || 0
-      });
-    });
-  }
-
-  if (workersData.length > 0) {
-    workersData.forEach(d => {
-      const raw = d?.dimensions?.scriptName || '未知_Worker';
-      if (raw.startsWith('pages-worker--')) {
-        if (!processedPages.has(raw)) {
-          processedPages.add(raw);
-          pagesDetails.push({
-            rawName: raw,
-            name: rawOnly ? raw : resolveUsageProjectName(raw, projectMap, aliasMap),
-            count: d?.sum?.requests || 0
-          });
-        }
-      } else {
-        workersDetails.push({
-          rawName: raw,
-          name: rawOnly ? raw : resolveUsageProjectName(raw, projectMap, aliasMap),
-          count: d?.sum?.requests || 0
-        });
-      }
-    });
-  }
-
-  workersDetails = workersDetails.filter(d => d.count > 0).sort((a, b) => b.count - a.count);
-  pagesDetails = pagesDetails.filter(d => d.count > 0).sort((a, b) => b.count - a.count);
-
-  return {
-    workerCount,
-    pagesCount,
-    totalCount,
-    workersDetails,
-    pagesDetails,
-    debugInfo: debugErrors.join(" | ")
-  };
-}
-
-async function handleGetUsage(url, env) {
-  try {
-    const data = await getStoredData(env);
-    const targetIdentifier = String(url.searchParams.get("identifier") || "").trim();
-    const targetAccountId = String(url.searchParams.get("accountId") || "").trim();
-    const rawOnly = url.searchParams.get("raw") === "1";
-
-    const list = (data.accounts || []).filter(acc => {
-      if (targetIdentifier) return acc.identifier === targetIdentifier;
-      if (targetAccountId) return acc.accountId === targetAccountId;
-      return acc.show !== false;
-    });
-
-    const items = await Promise.all(list.map(async (acc) => {
-      const qToken = resolveAccountQueryToken(acc);
-      const aliases = normalizeUsageAliasesMap(acc.usageAliases);
-      const stats = await fetchAccountUsageStats(acc.accountId, qToken, rawOnly ? {} : aliases, rawOnly);
-      return {
-        identifier: acc.identifier,
-        accountId: acc.accountId,
-        quota: DAILY_REQUEST_QUOTA,
-        hasQueryToken: !!qToken,
-        usage: stats
-      };
-    }));
-
-    return new Response(JSON.stringify({ success: true, quota: DAILY_REQUEST_QUOTA, items }), {
-      headers: { "Content-Type": "application/json;charset=UTF-8" }
-    });
-  } catch (e) {
-    return new Response(JSON.stringify({ success: false, error: e.message }), {
-      status: 500, headers: { "Content-Type": "application/json;charset=UTF-8" }
-    });
-  }
-}
-
-async function handleSaveUsageAliases(request, env) {
-  try {
-    const body = await request.json().catch(() => ({}));
-    const identifier = String(body.identifier || "").trim();
-    const aliases = normalizeUsageAliasesMap(body.usageAliases);
-    if (!identifier) {
-      return new Response(JSON.stringify({ success: false, error: "缺少组标识名称" }), {
-        status: 400, headers: { "Content-Type": "application/json" }
-      });
-    }
-    const data = await getStoredData(env);
-    const idx = (data.accounts || []).findIndex(a => a.identifier === identifier);
-    if (idx < 0) {
-      return new Response(JSON.stringify({ success: false, error: "未找到对应服务器组" }), {
-        status: 404, headers: { "Content-Type": "application/json" }
-      });
-    }
-    data.accounts[idx].usageAliases = aliases;
-    await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
-    return new Response(JSON.stringify({ success: true, usageAliases: aliases }), {
-      headers: { "Content-Type": "application/json" }
-    });
-  } catch (e) {
-    return new Response(JSON.stringify({ success: false, error: e.message }), {
-      status: 500, headers: { "Content-Type": "application/json" }
-    });
-  }
 }
 
 function buildFullCustomDomains(subdomain, selectedDomains) {
@@ -926,11 +616,11 @@ function parseCustomDomainsInput(customDomainInput) {
 async function getStoredData(env) {
   try {
     const raw = await env.KV.get(ACCOUNTS_KEY);
-    if (!raw) return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], defaultPrefix: "", prefixes: [] };
+    if (!raw) return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], quotaProjectLabels: [], defaultPrefix: "", prefixes: [] };
     const parsed = JSON.parse(raw);
     let accounts = (parsed.accounts || []).map(a => {
       const tokens = normalizeApiTokensList(a.apiTokens, a.token || "");
-      const activeTok = tokens.find(t => t.active) || tokens[0];
+      const activeTok = tokens.find(t => t.active && (t.usageType === "deploy" || !t.usageType)) || tokens.find(t => t.active) || tokens[0];
       let domains = normalizeCustomDomainsList(a.customDomains);
       if (domains.length === 0 && a.domain) {
         domains = String(a.domain).split(/[\s,;，；]+/).map(s => s.trim()).filter(Boolean).map((d, idx) => ({
@@ -939,11 +629,6 @@ async function getStoredData(env) {
           show: true
         }));
       }
-      const deployTokenId = String(a.deployTokenId || (activeTok ? activeTok.id : "")).trim();
-      const queryTokenId = String(a.queryTokenId || (activeTok ? activeTok.id : "")).trim();
-      const tempDeployToken = String(a.tempDeployToken || "").trim();
-      const tempQueryToken = String(a.tempQueryToken || "").trim();
-
       return {
         ...a,
         description: String(a.description || "").trim(),
@@ -952,11 +637,6 @@ async function getStoredData(env) {
         emailPassword: String(a.emailPassword || ""),
         apiKey: String(a.apiKey || "").trim(),
         apiTokens: tokens,
-        deployTokenId,
-        tempDeployToken,
-        queryTokenId,
-        tempQueryToken,
-        usageAliases: normalizeUsageAliasesMap(a.usageAliases),
         token: activeTok ? activeTok.value : (a.token || ""),
         customDomains: domains,
         domain: domains.filter(d => d.show).map(d => d.domain).join(", "),
@@ -966,6 +646,7 @@ async function getStoredData(env) {
     let workerProjects = Array.isArray(parsed.workerProjects) ? parsed.workerProjects : [];
     let pageProjects = Array.isArray(parsed.pageProjects) ? parsed.pageProjects : [];
     let projectGroups = normalizeProjectGroups(parsed.projectGroups || []);
+    let quotaProjectLabels = normalizeQuotaProjectLabels(parsed.quotaProjectLabels || []);
 
     const hasLegacy = accounts.some(a => (a.workers && a.workers.length > 0) || (a.pages && a.pages.length > 0));
     if (workerProjects.length === 0 && pageProjects.length === 0 && hasLegacy) {
@@ -1031,11 +712,12 @@ async function getStoredData(env) {
       workerProjects,
       pageProjects,
       projectGroups,
+      quotaProjectLabels,
       defaultPrefix: activePrefix,
       prefixes
     };
   } catch {
-    return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], defaultPrefix: "", prefixes: [] };
+    return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], quotaProjectLabels: [], defaultPrefix: "", prefixes: [] };
   }
 }
 
@@ -1691,7 +1373,7 @@ async function handleUnifiedDeploy(request, env) {
   }
   const matchedAcc = await findAccountByIdOrIdentifier(env, p.id);
   const enableCf = typeof p.cfDomain === "boolean" ? p.cfDomain : (matchedAcc ? matchedAcc.cfDomain === true : false);
-  const resolvedToken = p.token || (matchedAcc ? resolveAccountDeployToken(matchedAcc) : "");
+  const resolvedToken = p.token || (matchedAcc ? getActiveApiToken(matchedAcc) : "");
   const serverDisplay = p.serverLabel || (matchedAcc ? `${matchedAcc.identifier}${matchedAcc.description ? ' - ' + matchedAcc.description : ''} (${p.id})` : (p.id || ""));
 
   const prefix = await getSystemPrefix(env);
@@ -1728,7 +1410,7 @@ async function handleGetDeploy(url, env) {
   const matchedAcc = await findAccountByIdOrIdentifier(env, accId);
   const cfParam = q.get("cfDomain");
   const enableCf = cfParam !== null ? (cfParam === "true" || cfParam === "1") : (matchedAcc ? matchedAcc.cfDomain === true : false);
-  const resolvedToken = q.get("token") || (matchedAcc ? resolveAccountDeployToken(matchedAcc) : "");
+  const resolvedToken = q.get("token") || (matchedAcc ? getActiveApiToken(matchedAcc) : "");
   const serverDisplay = matchedAcc ? `${matchedAcc.identifier}${matchedAcc.description ? ' - ' + matchedAcc.description : ''} (${accId})` : (accId || "");
 
   const source = processSourceUrl(q.get("codeurl") || q.get("source") || q.get("zipurl") || "default", prefix);
@@ -1771,7 +1453,7 @@ async function handleDeployWorker(request, env) {
   const b = await request.json().catch(() => ({}));
   const matchedAcc = await findAccountByIdOrIdentifier(env, b.accountId);
   const enableCf = typeof b.cfDomain === "boolean" ? b.cfDomain : (matchedAcc ? matchedAcc.cfDomain === true : false);
-  const resolvedToken = b.apiToken || (matchedAcc ? resolveAccountDeployToken(matchedAcc) : "");
+  const resolvedToken = b.apiToken || (matchedAcc ? getActiveApiToken(matchedAcc) : "");
   const serverDisplay = b.serverLabel || (matchedAcc ? `${matchedAcc.identifier}${matchedAcc.description ? ' - ' + matchedAcc.description : ''} (${b.accountId})` : (b.accountId || ""));
 
   const prefix = await getSystemPrefix(env);
@@ -1806,7 +1488,7 @@ async function handleDeployPages(request, env) {
   const startTime = Date.now();
   const b = await request.json().catch(() => ({}));
   const matchedAcc = await findAccountByIdOrIdentifier(env, b.accountId);
-  const resolvedToken = b.apiToken || (matchedAcc ? resolveAccountDeployToken(matchedAcc) : "");
+  const resolvedToken = b.apiToken || (matchedAcc ? getActiveApiToken(matchedAcc) : "");
   const serverDisplay = b.serverLabel || (matchedAcc ? `${matchedAcc.identifier}${matchedAcc.description ? ' - ' + matchedAcc.description : ''} (${b.accountId})` : (b.accountId || ""));
 
   const prefix = await getSystemPrefix(env);
@@ -1881,6 +1563,7 @@ async function handleSaveGlobalProjects(request, env) {
     if (Array.isArray(body.workerProjects)) data.workerProjects = body.workerProjects;
     if (Array.isArray(body.pageProjects)) data.pageProjects = body.pageProjects;
     if (Array.isArray(body.projectGroups)) data.projectGroups = normalizeProjectGroups(body.projectGroups);
+    if (Array.isArray(body.quotaProjectLabels)) data.quotaProjectLabels = normalizeQuotaProjectLabels(body.quotaProjectLabels);
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
     return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
@@ -1894,13 +1577,9 @@ async function handlePostAccount(request, env) {
     if (!body?.identifier) return new Response(JSON.stringify({ success: false, error: "标识必填" }), { status: 400 });
     body.cfDomain = body.cfDomain === true;
     const tokens = normalizeApiTokensList(body.apiTokens, body.token || "");
-    const activeTok = tokens.find(t => t.active) || tokens[0];
+    const activeTok = tokens.find(t => t.active && (t.usageType === "deploy" || !t.usageType)) || tokens.find(t => t.active) || tokens[0];
     body.apiTokens = tokens;
     body.token = activeTok ? activeTok.value : (body.token || "");
-    body.deployTokenId = String(body.deployTokenId || (activeTok ? activeTok.id : "")).trim();
-    body.queryTokenId = String(body.queryTokenId || (activeTok ? activeTok.id : "")).trim();
-    body.tempDeployToken = String(body.tempDeployToken || "").trim();
-    body.tempQueryToken = String(body.tempQueryToken || "").trim();
     const domains = normalizeCustomDomainsList(body.customDomains);
     body.customDomains = domains;
     body.domain = domains.filter(d => d.show).map(d => d.domain).join(", ");
@@ -1916,9 +1595,6 @@ async function handlePostAccount(request, env) {
       }
       delete body.originalIdentifier;
       if (oldIdx >= 0) {
-        if (!body.usageAliases && data.accounts[oldIdx].usageAliases) {
-          body.usageAliases = data.accounts[oldIdx].usageAliases;
-        }
         data.accounts[oldIdx] = body;
       } else {
         data.accounts.push(body);
@@ -1926,16 +1602,8 @@ async function handlePostAccount(request, env) {
     } else {
       delete body.originalIdentifier;
       const idx = data.accounts.findIndex(a => a.identifier === body.identifier);
-      if (idx >= 0) {
-        if (!body.usageAliases && data.accounts[idx].usageAliases) {
-          body.usageAliases = data.accounts[idx].usageAliases;
-        }
-        data.accounts[idx] = body;
-      } else {
-        data.accounts.push(body);
-      }
+      if (idx >= 0) data.accounts[idx] = body; else data.accounts.push(body);
     }
-    body.usageAliases = normalizeUsageAliasesMap(body.usageAliases);
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
     return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
@@ -2486,2259 +2154,2764 @@ function getMainPage() {
 </body></html>`;
 }
 
-// ==================== 常用部署页面（集成今日用量条与明细展开） ====================
+// ==================== 常用部署页面（三列：项目分组列在最左 + Workers + Pages） ====================
 function getDashboardPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>常用部署</title><style>${GLOBAL_STYLE}
-    .account-card { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; overflow: hidden; background: #fff; }
-    .account-header { background: #fafbfc; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid transparent; transition: 0.2s; }
+    .today-usage-card { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; background: #fafbfc; overflow: hidden; }
+    .today-usage-bar { padding: 10px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; user-select: none; }
+    .today-usage-bar:hover { background: #f1f5f9; }
+    .today-usage-top { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: #1e293b; font-weight: 600; gap: 8px; }
+    .today-usage-track { width: 100%; height: 7px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+    .today-usage-fill { height: 100%; width: 0%; background: var(--primary); border-radius: 999px; transition: width 0.25s; }
+    .today-usage-detail { display: none; padding: 10px 14px; border-top: 1px solid var(--border); background: #fff; font-size: 12px; color: #475569; line-height: 1.6; }
+    .today-usage-detail.active { display: block; }
+    .usage-detail-row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px dashed #f1f5f9; gap: 8px; }
+    .usage-detail-row:last-child { border-bottom: none; }
+
+    .account-item { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; background: #fff; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
+    .account-header { background: #fafbfc; padding: 12px 16px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; user-select: none; transition: 0.2s; }
     .account-header:hover { background: #f1f2f6; }
-    .acc-header-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer; flex: 1 1 220px; min-width: 0; }
-    .acc-header-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .account-name { font-size: 14px; font-weight: 600; color: #1e293b; }
+    .account-desc-tag { font-size: 11px; color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; padding: 2px 6px; border-radius: 4px; margin-left: 6px; font-weight: normal; }
+    .account-domain-tag { font-size: 11px; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 6px; border-radius: 4px; margin-left: 6px; font-weight: normal; }
+    .account-cf-tag { font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-left: 6px; font-weight: 500; }
+    .account-cf-tag.on { color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; }
+    .account-cf-tag.off { color: #64748b; background: #f1f5f9; }
 
-    .usage-trigger-box { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff; cursor: pointer; transition: 0.15s; user-select: none; }
-    .usage-trigger-box:hover { border-color: var(--primary); background: #fff7ed; }
-    .usage-bar-track { width: 112px; height: 10px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 99px; overflow: hidden; display: flex; flex-shrink: 0; }
-    .usage-seg-worker { height: 100%; background: #10b981; transition: width 0.35s ease; }
-    .usage-seg-pages { height: 100%; background: #3b82f6; transition: width 0.35s ease; }
-    .usage-summary-txt { font-size: 11px; color: #334155; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .usage-detail-panel { display: none; background: #f8fafc; border-bottom: 1px solid var(--border); padding: 12px 16px; font-size: 12px; }
-    .usage-detail-panel.active { display: block; }
-    .usage-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 8px; }
-    .usage-sub-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; }
-    .usage-sub-title { font-weight: 600; font-size: 12px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
-    .usage-item-row { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; border-bottom: 1px dashed #f1f5f9; gap: 8px; }
-    .usage-item-row:last-child { border-bottom: none; }
+    .project-list { display: none; padding: 12px; border-top: 1px solid var(--border); }
+    .project-list.active { display: block; }
 
-    .account-content { display: none; padding: 16px; border-top: 1px solid var(--border); }
-    .account-content.active { display: block; }
-    .account-header.active { border-bottom-color: var(--border); }
+    .project-columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+    .project-column { background: #fff; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; min-width: 0; }
+    .column-header { background: #f8fafc; padding: 10px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; border-bottom: 1px solid var(--border); color: #1e293b; }
+    .column-content { padding: 6px 10px 10px 10px; }
 
-    .group-header-card { border: 1px solid #dbeafe; background: #eff6ff; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .group-title-area { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; flex: 1; }
-    .group-body { padding-left: 10px; border-left: 2px solid #dbeafe; margin-bottom: 12px; }
+    .dash-grp-block { border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; background: #fafbfc; overflow: hidden; }
+    .dash-grp-block:last-child { margin-bottom: 0; }
+    .dash-grp-header { display: flex; justify-content: space-between; align-items: center; padding: 7px 8px; background: #f1f5f9; cursor: pointer; font-size: 12px; font-weight: 600; color: #334155; user-select: none; }
+    .dash-grp-header:hover { background: #e2e8f0; }
+    .dash-grp-body { display: none; padding: 6px 8px; background: #fff; border-top: 1px solid #e2e8f0; }
+    .dash-grp-body.active { display: block; }
+    .dash-grp-sublabel { font-size: 10px; color: #94a3b8; margin: 4px 0 2px; font-weight: 600; }
 
-    .item-row { display: flex; justify-content: space-between; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; transition: 0.2s; gap: 10px; flex-wrap: wrap; }
-    .item-row:hover { border-color: #cbd5e1; background: #fafbfc; }
-    .item-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-    .badge { display: inline-block; padding: 2px 6px; font-size: 11px; border-radius: 4px; font-weight: 500; }
-    .badge-w { background: #fff7ed; color: #ea580c; border: 1px solid #ffedd5; }
-    .badge-p { background: #eff6ff; color: #2563eb; border: 1px solid #dbeafe; }
-    .badge-cf { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
-    .badge-dom { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
-    .badge-sub { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
-    .badge-desc { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+    .project-item { padding: 6px 0; border-bottom: 1px solid #f1f2f6; }
+    .project-item:last-child { border-bottom: none; }
+    .project-title { display: flex; align-items: center; cursor: pointer; font-size: 12.5px; color: #334155; }
+    .project-details { display: none; margin-top: 4px; padding-left: 20px; font-size: 11px; color: #94a3b8; line-height: 1.5; word-break: break-all; }
+    .project-details.active { display: block; }
 
-    .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; gap: 8px; flex-wrap: wrap; }
-    .btn-deploy-sm { padding: 6px 14px; font-size: 13px; border-radius: 6px; }
-    .btn-deploy-group { padding: 6px 14px; font-size: 12px; border-radius: 6px; background: #2563eb; color: #fff; }
-    .btn-deploy-group:hover { background: #1d4ed8; }
-    .btn-deploy-all { padding: 6px 14px; font-size: 13px; border-radius: 6px; background: #10b981; color: #fff; }
-    .btn-deploy-all:hover { background: #059669; }
-    .btn-refresh-usage { padding: 8px 12px; font-size: 13px; border-radius: 8px; background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
-    .btn-refresh-usage:hover { background: #e2e8f0; }
-    .btn-setting { padding: 8px 16px; background: #fff; border: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; font-size: 13px; font-weight: 500; }
-    .btn-setting:hover { border-color: var(--primary); color: var(--primary); }
+    .temp-deploy-block { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px; align-items: center; }
+    .temp-cb-wrap { font-size: 13px; font-weight: 500; color: #475569; display: flex; align-items: center; }
 
-    .cf-monitor-bar { display: none; margin-bottom: 8px; padding: 8px 12px; border-radius: 6px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
-    .cf-monitor-bar.active { display: block; }
+    .cf-monitor-box { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
+    .cf-monitor-box.active { display: block; }
+
+    .deploy-btn { width: 100%; padding: 12px; font-size: 15px; margin-top: 15px; }
+    @media (max-width: 780px) {
+      .project-columns { grid-template-columns: 1fr; gap: 8px; }
+      .temp-deploy-block { grid-template-columns: 1fr 1fr; }
+    }
   </style></head><body>
-  <div class="container" style="max-width: 740px;">
+  <div class="container">
     <div class="card">
-      <div class="top-bar">
-        <h2 style="margin:0;">📋 常用部署</h2>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <button type="button" id="btnRefreshAllUsage" class="btn-refresh-usage" title="刷新全部账户今日额度">📊 刷新用量</button>
-          <a href="/accounts" class="btn-setting">⚙️ 账户设置</a>
+      <h2>📋 常用部署清单</h2>
+      <div class="today-usage-card">
+        <div class="today-usage-bar" id="todayUsageBar" title="点击展开/收起今日用量明细">
+          <div class="today-usage-top">
+            <span id="todayUsageSummary">📊 今日用量加载中...</span>
+            <span id="todayUsageArrow" style="color:#94a3b8; font-size:11px;">▼ 明细</span>
+          </div>
+          <div class="today-usage-track">
+            <div class="today-usage-fill" id="todayUsageFill"></div>
+          </div>
         </div>
+        <div class="today-usage-detail" id="todayUsageDetail"></div>
       </div>
-      <div id="accountList"><p style="text-align:center;color:var(--text-light);padding:20px;">加载中...</p></div>
-      <div style="margin-top: 20px;">
-        <label style="font-size:13px; font-weight:500; display:block; margin-bottom:6px; color:var(--text-light);">部署日志</label>
-        <div id="cfDomainMonitor" class="cf-monitor-bar"></div>
-        <textarea id="logOutput" style="height:220px;" readonly placeholder="点击上方【部署】按钮开始任务..."></textarea>
+      <div id="accountList"></div>
+      <button id="btnDeploySelected" class="btn-primary deploy-btn">一键部署所选项目</button>
+      <div style="margin-top: 15px;">
+        <div id="cfMonitorBox" class="cf-monitor-box"></div>
+        <textarea id="logOutput" readonly placeholder="监视窗口与日志将在此输出..."></textarea>
       </div>
-      <div class="nav-links"><a href="/">🏠 返回主页</a><a href="/records">📜 部署记录</a></div>
+      <div class="nav-links">
+        <a href="/accounts">⚙️ 账户设置</a>
+        <a href="/records">📜 部署记录</a>
+        <a href="/">🏠 返回主页</a>
+        <a href="/logout" class="danger-link">🚪 退出登录</a>
+      </div>
     </div>
   </div>
   <script>
-    (function () {
-      let cachedAccounts = [];
-      let cachedWorkerProjects = [];
-      let cachedPageProjects = [];
-      let cachedProjectGroups = [];
-      let usageCacheMap = {};
-      let usageLoadingMap = {};
-      let expandedUsageSet = new Set();
+    let allAccounts = [];
+    let allWorkerProjects = [];
+    let allPageProjects = [];
+    let allProjectGroups = [];
+    let allQuotaProjectLabels = [];
 
-      function escapeHtml(text) {
+    function getBeijingDateStr() {
+      const d = new Date(Date.now() + 8 * 3600000);
+      const pad = n => n.toString().padStart(2, '0');
+      return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+    }
+
+    function findProjectAlias(name, type) {
+      const n = String(name || '').trim().toLowerCase();
+      if (!n) return '';
+      const matched = (allQuotaProjectLabels || []).find(item =>
+        String(item.projectName || '').trim().toLowerCase() === n &&
+        (!item.projectType || !type || item.projectType === type)
+      ) || (allQuotaProjectLabels || []).find(item =>
+        String(item.projectName || '').trim().toLowerCase() === n
+      );
+      return matched ? (matched.alias || '') : '';
+    }
+
+    async function loadTodayUsage() {
+      try {
+        const res = await fetch('/api/records');
+        const data = await res.json();
+        const records = (data && data.success && Array.isArray(data.records)) ? data.records : [];
+        const todayStr = getBeijingDateStr();
+        const todayRecs = records.filter(r => String(r.time || '').startsWith(todayStr));
+        const okCount = todayRecs.filter(r => r.status === '成功').length;
+        const failCount = todayRecs.length - okCount;
+        const dailyCap = 100;
+        const pct = Math.min(100, Math.round((todayRecs.length / dailyCap) * 100));
+
+        const summaryEl = document.getElementById('todayUsageSummary');
+        const fillEl = document.getElementById('todayUsageFill');
+        const detailEl = document.getElementById('todayUsageDetail');
+        if (summaryEl) {
+          summaryEl.textContent = '📊 今日用量 (' + todayStr + ')：共 ' + todayRecs.length + ' 次（成功 ' + okCount + ' / 失败 ' + failCount + '） · 占比 ' + pct + '%';
+        }
+        if (fillEl) fillEl.style.width = pct + '%';
+
+        if (detailEl) {
+          if (todayRecs.length === 0) {
+            detailEl.innerHTML = '<div style="color:#94a3b8;">今日暂无部署记录明细</div>';
+          } else {
+            const byProj = new Map();
+            todayRecs.forEach(r => {
+              const pName = r.projectName || '未命名项目';
+              const alias = findProjectAlias(pName, (r.method || '').toLowerCase() === 'pages' ? 'page' : 'worker');
+              const label = alias ? (pName + ' [' + alias + ']') : pName;
+              const cur = byProj.get(label) || { total: 0, ok: 0, fail: 0, lastTime: r.time || '' };
+              cur.total++;
+              if (r.status === '成功') cur.ok++; else cur.fail++;
+              if ((r.time || '') > cur.lastTime) cur.lastTime = r.time || '';
+              byProj.set(label, cur);
+            });
+            let rowsHtml = '';
+            byProj.forEach((st, label) => {
+              rowsHtml += '<div class="usage-detail-row">' +
+                '<span><b>' + escapeHtml(label) + '</b> <span style="color:#94a3b8;font-size:11px;">(' + escapeHtml(st.lastTime.slice(11)) + ')</span></span>' +
+                '<span>' + st.total + ' 次 (成 ' + st.ok + ' / 败 ' + st.fail + ')</span>' +
+              '</div>';
+            });
+            detailEl.innerHTML = rowsHtml;
+          }
+        }
+      } catch (e) {
+        const summaryEl = document.getElementById('todayUsageSummary');
+        if (summaryEl) summaryEl.textContent = '📊 今日用量：读取失败';
+      }
+    }
+
+    document.getElementById('todayUsageBar')?.addEventListener('click', function () {
+      const detail = document.getElementById('todayUsageDetail');
+      const arrow = document.getElementById('todayUsageArrow');
+      if (!detail) return;
+      const next = !detail.classList.contains('active');
+      detail.classList.toggle('active', next);
+      if (arrow) arrow.textContent = next ? '▲ 收起' : '▼ 明细';
+    });
+
+    async function loadAccounts() {
+      const res = await fetch('/api/accounts');
+      const data = await res.json();
+      if (data.success) {
+        allAccounts = data.accounts || [];
+        allWorkerProjects = data.workerProjects || [];
+        allPageProjects = data.pageProjects || [];
+        allProjectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
+        allQuotaProjectLabels = Array.isArray(data.quotaProjectLabels) ? data.quotaProjectLabels : [];
+        renderAccounts();
+        loadTodayUsage();
+      }
+    }
+    function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
+
+    function extractProjectKvs(proj) {
+      if (Array.isArray(proj.kvs) && proj.kvs.length > 0) {
+        return proj.kvs.filter(k => k && (k.name || k.binding)).map(k => ({
+          binding: String(k.binding || '').trim(),
+          name: String(k.name || '').trim(),
+          action: k.action === 'clear' ? 'clear' : 'keep'
+        }));
+      }
+      if ((proj.kvName && proj.kvName.trim()) || (proj.kvBinding && proj.kvBinding.trim())) {
+        return [{
+          binding: String(proj.kvBinding || '').trim(),
+          name: String(proj.kvName || '').trim(),
+          action: proj.kvAction === 'clear' ? 'clear' : 'keep'
+        }];
+      }
+      return [];
+    }
+
+    function getActiveTokenForAccount(acc) {
+      if (!acc) return '';
+      if (Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0) {
+        const act = acc.apiTokens.find(t => t.active && (t.usageType === 'deploy' || !t.usageType)) || acc.apiTokens.find(t => t.active) || acc.apiTokens[0];
+        if (act && act.value) return act.value;
+      }
+      return acc.token || '';
+    }
+
+    function getUsedDomainsForAccount(acc) {
+      if (!acc) return [];
+      const allDomObjs = Array.isArray(acc.customDomains) ? acc.customDomains : [];
+      const visibleSet = new Set(allDomObjs.filter(d => d && d.show === true && d.domain).map(d => d.domain.trim().toLowerCase()));
+      const selected = Array.isArray(acc.selectedDomains) ? acc.selectedDomains : [];
+      const used = selected
+        .map(s => String(s || '').trim().toLowerCase())
+        .filter(d => d && visibleSet.has(d));
+      if (used.length > 0) return Array.from(new Set(used));
+      if (acc.domain) {
+        return Array.from(new Set(String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean)));
+      }
+      return [];
+    }
+
+    function computeFullDomainsForProject(proj, account) {
+      const sub = String(proj.subdomain || '').trim().replace(/^\\.+|\\.+$/g, '').toLowerCase();
+      if (!sub) return [];
+      const usedDomains = getUsedDomainsForAccount(account);
+      const list = [];
+      usedDomains.forEach(root => {
+        const full = root.startsWith(sub + '.') ? root : (sub + '.' + root);
+        if (!list.includes(full)) list.push(full);
+      });
+      return list;
+    }
+
+    function getGroupAttachedProjects(account, type) {
+      if (type === 'worker') {
+        const ids = Array.isArray(account.attachedWorkers) ? account.attachedWorkers : [];
+        return ids.map(id => allWorkerProjects.find(w => w.id === id)).filter(w => w && w.show !== false);
+      } else {
+        const ids = Array.isArray(account.attachedPages) ? account.attachedPages : [];
+        return ids.map(id => allPageProjects.find(p => p.id === id)).filter(p => p && p.show !== false);
+      }
+    }
+
+    function getEligibleGroupsForAccount(account) {
+      const attW = new Set(Array.isArray(account.attachedWorkers) ? account.attachedWorkers : []);
+      const attP = new Set(Array.isArray(account.attachedPages) ? account.attachedPages : []);
+
+      return (allProjectGroups || []).map(grp => {
+        const wIds = Array.isArray(grp.workerIds) ? grp.workerIds : [];
+        const pIds = Array.isArray(grp.pageIds) ? grp.pageIds : [];
+        const workers = wIds.map(id => allWorkerProjects.find(w => w.id === id)).filter(w => w && w.show !== false);
+        const pages = pIds.map(id => allPageProjects.find(p => p.id === id)).filter(p => p && p.show !== false);
+
+        if (workers.length === 0 && pages.length === 0) return null;
+
+        const allWorkersAttached = workers.every(w => attW.has(w.id));
+        const allPagesAttached = pages.every(p => attP.has(p.id));
+        if (!allWorkersAttached || !allPagesAttached) return null;
+
+        return {
+          id: grp.id,
+          name: grp.name || '未命名分组',
+          workers,
+          pages
+        };
+      }).filter(Boolean);
+    }
+
+    function renderAccounts() {
+      const container = document.getElementById('accountList');
+      container.innerHTML = '';
+      let visibleCount = 0;
+
+      allAccounts.forEach((account, accIndex) => {
+        if (account.show === false) return;
+        visibleCount++;
+        const eligibleGroups = getEligibleGroupsForAccount(account);
+        const activeWorkers = getGroupAttachedProjects(account, 'worker');
+        const activePages = getGroupAttachedProjects(account, 'page');
+        const usedDomains = getUsedDomainsForAccount(account);
+        const descBadge = account.description ? '<span class="account-desc-tag">' + escapeHtml(account.description) + '</span>' : '';
+        const domainBadge = usedDomains.length > 0 ? '<span class="account-domain-tag">使用域名: ' + escapeHtml(usedDomains.join(', ')) + '</span>' : '';
+        const cfBadge = account.cfDomain === true
+          ? '<span class="account-cf-tag on">CF域名: 开启(Prod开/Prev关)</span>'
+          : '<span class="account-cf-tag off">CF域名: 关闭</span>';
+
+        const accDiv = document.createElement('div');
+        accDiv.className = 'account-item';
+        accDiv.innerHTML =
+          '<div class="account-header" data-acc-index="' + accIndex + '">' +
+            '<div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;"><input type="checkbox" class="account-checkbox" data-acc-index="' + accIndex + '"><span class="account-name">' + escapeHtml(account.identifier) + '</span>' + descBadge + domainBadge + cfBadge + '</div>' +
+            '<span class="arrow" style="color:#94a3b8; font-size:12px;">▼</span>' +
+          '</div>' +
+          '<div class="project-list">' +
+            '<div class="project-columns">' +
+              '<div class="project-column">' +
+                '<div class="column-header" data-acc-index="' + accIndex + '" data-group="pgroup"><input type="checkbox" class="group-col-checkbox" data-acc-index="' + accIndex + '" data-group="pgroup"> 📦 项目分组</div>' +
+                '<div class="column-content">' + renderDashboardProjectGroups(eligibleGroups, accIndex, account) + '</div>' +
+              '</div>' +
+              '<div class="project-column">' +
+                '<div class="column-header" data-acc-index="' + accIndex + '" data-group="worker"><input type="checkbox" class="group-col-checkbox" data-acc-index="' + accIndex + '" data-group="worker"> 🚀 Workers</div>' +
+                '<div class="column-content">' + renderProjects(activeWorkers, 'worker', accIndex, account) + '</div>' +
+              '</div>' +
+              '<div class="project-column">' +
+                '<div class="column-header" data-acc-index="' + accIndex + '" data-group="page"><input type="checkbox" class="group-col-checkbox" data-acc-index="' + accIndex + '" data-group="page"> 📄 Pages</div>' +
+                '<div class="column-content">' + renderProjects(activePages, 'page', accIndex, account) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="temp-deploy-block">' +
+              '<label class="temp-cb-wrap"><input type="checkbox" class="temp-checkbox" data-acc-index="' + accIndex + '"> 临时部署</label>' +
+              '<select class="temp-type" data-acc-index="' + accIndex + '"><option value="worker">Worker</option><option value="page">Pages</option></select>' +
+              '<input type="text" class="temp-name" data-acc-index="' + accIndex + '" placeholder="项目名称">' +
+              '<input type="text" class="temp-kv-binding" data-acc-index="' + accIndex + '" placeholder="KV变量">' +
+              '<input type="text" class="temp-kv" data-acc-index="' + accIndex + '" placeholder="KV仓库">' +
+              '<select class="temp-kv-action" data-acc-index="' + accIndex + '" disabled><option value="keep">保留</option><option value="clear">清空</option></select>' +
+              '<input type="text" class="temp-source" data-acc-index="' + accIndex + '" placeholder="源地址(可选)">' +
+              '<div class="temp-env-wrap" style="grid-column: 1 / -1; margin-top: 5px; border-top: 1px dashed #e2e8f0; padding-top: 8px;">' +
+                '<label class="temp-cb-wrap" style="margin-bottom:6px; cursor:pointer;"><input type="checkbox" class="temp-env-cb" data-acc-index="' + accIndex + '"> 为本组选中项目附加组 ENV</label>' +
+                '<div class="temp-env-list" data-acc-index="' + accIndex + '" style="display:none; flex-direction:column; gap:6px;"></div>' +
+                '<button class="add-env-btn" data-acc-index="' + accIndex + '" style="display:none; background:#e2e8f0; color:#475569; padding:4px 8px; font-size:12px; border-radius:4px; border:none; cursor:pointer; margin-top:6px;">➕ 增加变量</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+        container.appendChild(accDiv);
+      });
+
+      if (visibleCount === 0) { container.innerHTML = '<p style="text-align:center; color:#94a3b8; font-size:13px; margin:20px 0;">暂无显示的账户，请前往设置添加。</p>'; return; }
+
+      document.querySelectorAll('.account-header').forEach(h => h.addEventListener('click', function (e) {
+        if (e.target.tagName === 'INPUT') return;
+        const list = this.nextElementSibling;
+        list.classList.toggle('active');
+        this.querySelector('.arrow').textContent = list.classList.contains('active') ? '▲' : '▼';
+      }));
+
+      document.querySelectorAll('.dash-grp-header').forEach(h => {
+        h.addEventListener('click', function (e) {
+          if (e.target.tagName === 'INPUT') return;
+          const body = this.nextElementSibling;
+          const next = !body.classList.contains('active');
+          body.classList.toggle('active', next);
+          const ar = this.querySelector('.dgrp-arrow');
+          if (ar) ar.textContent = next ? '▲' : '▼';
+        });
+      });
+
+      document.querySelectorAll('.dash-grp-cb').forEach(cb => {
+        cb.addEventListener('change', function (e) {
+          e.stopPropagation();
+          const accIdx = this.dataset.accIndex;
+          const grpId = this.dataset.grpId;
+          const body = this.closest('.dash-grp-block').querySelector('.dash-grp-body');
+          if (this.checked && body) {
+            body.classList.add('active');
+            const ar = this.closest('.dash-grp-header').querySelector('.dgrp-arrow');
+            if (ar) ar.textContent = '▲';
+          }
+          document.querySelectorAll('.dash-grp-item-cb[data-acc-index="' + accIdx + '"][data-grp-id="' + grpId + '"]').forEach(itemCb => {
+            itemCb.checked = this.checked;
+          });
+          checkAccountSync(accIdx);
+        });
+      });
+
+      document.querySelectorAll('.dash-grp-item-cb').forEach(itemCb => {
+        itemCb.addEventListener('change', function () {
+          const accIdx = this.dataset.accIndex;
+          const grpId = this.dataset.grpId;
+          const allItems = document.querySelectorAll('.dash-grp-item-cb[data-acc-index="' + accIdx + '"][data-grp-id="' + grpId + '"]');
+          const checkedItems = document.querySelectorAll('.dash-grp-item-cb[data-acc-index="' + accIdx + '"][data-grp-id="' + grpId + '"]:checked');
+          const grpCb = document.querySelector('.dash-grp-cb[data-acc-index="' + accIdx + '"][data-grp-id="' + grpId + '"]');
+          if (grpCb) grpCb.checked = (allItems.length > 0 && allItems.length === checkedItems.length);
+          checkAccountSync(accIdx);
+        });
+      });
+
+      document.querySelectorAll('.project-title').forEach(t => t.addEventListener('click', function (e) {
+        if (e.target.tagName === 'INPUT') return;
+        this.nextElementSibling.classList.toggle('active');
+      }));
+
+      function addDashboardEnvRow(listNode, name = '', val = '', action = 'keep') {
         const div = document.createElement('div');
-        div.textContent = text == null ? '' : String(text);
-        return div.innerHTML;
+        div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        div.innerHTML = '<input type="text" class="e-name" placeholder="变量名(如API_KEY)" value="' + escapeHtml(name) + '" style="flex:2; font-size:12px; padding:6px;">' +
+                        '<input type="text" class="e-val" placeholder="变量值" value="' + escapeHtml(val) + '" style="flex:3; font-size:12px; padding:6px;">' +
+                        '<select class="e-act" style="flex:1; font-size:12px; padding:6px;">' +
+                          '<option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>同名保留原值</option>' +
+                          '<option value="replace" ' + (action === 'replace' ? 'selected' : '') + '>同名使用新值</option>' +
+                        '</select>' +
+                        '<span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
+        div.querySelector('.r-env').addEventListener('click', () => div.remove());
+        listNode.appendChild(div);
       }
 
-      function updateMonitorBanner(lines) {
-        const bar = document.getElementById('cfDomainMonitor');
-        if (lines && lines.length > 0) {
-          bar.innerHTML = lines.map(escapeHtml).join('<br>');
-          bar.classList.add('active');
+      document.querySelectorAll('.temp-env-cb').forEach(cb => cb.addEventListener('change', function () {
+        const idx = parseInt(this.dataset.accIndex);
+        const list = document.querySelector('.temp-env-list[data-acc-index="' + idx + '"]');
+        const btn = document.querySelector('.add-env-btn[data-acc-index="' + idx + '"]');
+        list.style.display = this.checked ? 'flex' : 'none';
+        btn.style.display = this.checked ? 'inline-block' : 'none';
+
+        if (this.checked && list.children.length === 0) {
+          const account = allAccounts[idx];
+          if (account.envs && account.envs.length > 0) {
+            account.envs.forEach(env => addDashboardEnvRow(list, env.name, env.value, env.action));
+          } else {
+            addDashboardEnvRow(list);
+          }
+        }
+      }));
+
+      document.querySelectorAll('.add-env-btn').forEach(btn => btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        const list = document.querySelector('.temp-env-list[data-acc-index="' + this.dataset.accIndex + '"]');
+        addDashboardEnvRow(list);
+      }));
+
+      document.querySelectorAll('.temp-kv').forEach(input => input.addEventListener('input', function () {
+        const sel = document.querySelector('.temp-kv-action[data-acc-index="' + this.dataset.accIndex + '"]');
+        if (sel) sel.disabled = !this.value.trim();
+      }));
+
+      document.querySelectorAll('.account-checkbox').forEach(cb => cb.addEventListener('change', function () {
+        const idx = this.dataset.accIndex;
+        document.querySelectorAll(
+          '.normal-checkbox[data-acc-index="' + idx + '"], .group-col-checkbox[data-acc-index="' + idx + '"], .dash-grp-cb[data-acc-index="' + idx + '"], .dash-grp-item-cb[data-acc-index="' + idx + '"]'
+        ).forEach(c => c.checked = this.checked);
+      }));
+
+      document.querySelectorAll('.column-header').forEach(header => header.addEventListener('click', function (e) {
+        const cb = this.querySelector('.group-col-checkbox');
+        if (e.target.tagName !== 'INPUT') cb.checked = !cb.checked;
+        const idx = this.dataset.accIndex;
+        const grp = this.dataset.group;
+        if (grp === 'pgroup') {
+          document.querySelectorAll('.dash-grp-cb[data-acc-index="' + idx + '"], .dash-grp-item-cb[data-acc-index="' + idx + '"]').forEach(c => c.checked = cb.checked);
         } else {
-          bar.innerHTML = '';
-          bar.classList.remove('active');
+          document.querySelectorAll('.normal-checkbox[data-acc-index="' + idx + '"][data-type="' + grp + '"]').forEach(c => c.checked = cb.checked);
         }
+        checkAccountSync(idx);
+      }));
+
+      document.querySelectorAll('.normal-checkbox').forEach(cb => cb.addEventListener('change', function () {
+        checkColumnSync(this.dataset.accIndex, this.dataset.type);
+        checkAccountSync(this.dataset.accIndex);
+      }));
+
+      function checkColumnSync(idx, type) {
+        const all = document.querySelectorAll('.normal-checkbox[data-acc-index="' + idx + '"][data-type="' + type + '"]');
+        const checked = document.querySelectorAll('.normal-checkbox[data-acc-index="' + idx + '"][data-type="' + type + '"]:checked');
+        const gcb = document.querySelector('.group-col-checkbox[data-acc-index="' + idx + '"][data-group="' + type + '"]');
+        if (gcb) gcb.checked = (all.length > 0 && all.length === checked.length);
       }
 
-      function getAccountDomainsSummary(acc) {
-        if (Array.isArray(acc.customDomains) && acc.customDomains.length > 0) {
-          return acc.customDomains.filter(d => d && d.show).map(d => d.domain).join(', ');
-        }
-        return acc.domain || '';
+      function checkAccountSync(idx) {
+        const all = document.querySelectorAll('.normal-checkbox[data-acc-index="' + idx + '"], .dash-grp-item-cb[data-acc-index="' + idx + '"]');
+        const checked = document.querySelectorAll('.normal-checkbox[data-acc-index="' + idx + '"]:checked, .dash-grp-item-cb[data-acc-index="' + idx + '"]:checked');
+        const accCb = document.querySelector('.account-checkbox[data-acc-index="' + idx + '"]');
+        if (accCb) accCb.checked = (all.length > 0 && all.length === checked.length);
       }
+    }
 
-      function getAccountDeployToken(acc) {
-        if (acc.deployTokenId === '__other__') return acc.tempDeployToken || '';
-        const list = Array.isArray(acc.apiTokens) ? acc.apiTokens : [];
-        if (acc.deployTokenId) {
-          const found = list.find(t => t.id === acc.deployTokenId);
-          if (found && found.value) return found.value;
-        }
-        const act = list.find(t => t.active) || list[0];
-        return act ? act.value : (acc.token || '');
+    function renderDashboardProjectGroups(groups, accIndex, account) {
+      if (!groups || groups.length === 0) {
+        return '<div style="padding:10px 0; color:#cbd5e1; text-align:center; font-size:12px;">无可用完整分组</div>';
       }
+      return groups.map(grp => {
+        let itemsHtml = '';
+        if (grp.workers.length > 0) {
+          itemsHtml += '<div class="dash-grp-sublabel">🚀 Workers</div>';
+          itemsHtml += grp.workers.map(w =>
+            '<label class="project-item" style="display:flex; align-items:center; cursor:pointer; font-size:12px; color:#334155;">' +
+              '<input type="checkbox" class="dash-grp-item-cb" data-acc-index="' + accIndex + '" data-grp-id="' + escapeHtml(grp.id) + '" data-type="worker" data-proj-id="' + escapeHtml(w.id) + '">' +
+              '<span>' + escapeHtml(w.name) + '</span>' +
+            '</label>'
+          ).join('');
+        }
+        if (grp.pages.length > 0) {
+          itemsHtml += '<div class="dash-grp-sublabel">📄 Pages</div>';
+          itemsHtml += grp.pages.map(p =>
+            '<label class="project-item" style="display:flex; align-items:center; cursor:pointer; font-size:12px; color:#334155;">' +
+              '<input type="checkbox" class="dash-grp-item-cb" data-acc-index="' + accIndex + '" data-grp-id="' + escapeHtml(grp.id) + '" data-type="page" data-proj-id="' + escapeHtml(p.id) + '">' +
+              '<span>' + escapeHtml(p.name) + '</span>' +
+            '</label>'
+          ).join('');
+        }
+        return '<div class="dash-grp-block">' +
+          '<div class="dash-grp-header">' +
+            '<span style="display:flex; align-items:center; gap:4px; min-width:0;">' +
+              '<input type="checkbox" class="dash-grp-cb" data-acc-index="' + accIndex + '" data-grp-id="' + escapeHtml(grp.id) + '">' +
+              '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(grp.name) + '</span>' +
+            '</span>' +
+            '<span class="dgrp-arrow" style="color:#94a3b8; font-size:10px; flex-shrink:0;">▼</span>' +
+          '</div>' +
+          '<div class="dash-grp-body">' + itemsHtml + '</div>' +
+        '</div>';
+      }).join('');
+    }
 
-      function fmtNum(n) {
-        if (n === null || n === undefined || isNaN(n)) return '-';
-        return Number(n).toLocaleString();
-      }
+    function renderProjects(projects, type, accIndex, account) {
+      if (!projects || projects.length === 0) return '<div style="padding:10px 0; color:#cbd5e1; text-align:center; font-size:12px;">未附加项目</div>';
+      return projects.map(proj => {
+        const kvList = extractProjectKvs(proj);
+        const kvDisp = kvList.length > 0
+          ? kvList.map(k => (k.binding || '(原KV变量)') + ' -> ' + (k.name || '(未填仓库)') + ' (' + (k.action === 'clear' ? '清空' : '保留') + ')').join(' ; ')
+          : '(留空/保留原有关系)';
 
-      function renderUsageBadgeAndPanel(acc, idx) {
-        const uEntry = usageCacheMap[acc.identifier];
-        const isLoading = !!usageLoadingMap[acc.identifier];
-        const quota = uEntry?.quota || 100000;
-        const usage = uEntry?.usage;
-
-        let wPct = 0, pPct = 0;
-        let summaryText = isLoading ? '查询中...' : '点击查用量';
-        let titleTip = '点击展开/收起今日请求用量明细 (UTC 0点至今)';
-
-        if (usage && usage.totalCount !== null && usage.totalCount !== undefined) {
-          const wCnt = Number(usage.workerCount || 0);
-          const pCnt = Number(usage.pagesCount || 0);
-          const tCnt = Number(usage.totalCount || 0);
-          wPct = Math.min(100, (wCnt / quota) * 100);
-          pPct = Math.min(Math.max(0, 100 - wPct), (pCnt / quota) * 100);
-          const pctStr = ((tCnt / quota) * 100).toFixed(1);
-          summaryText = fmtNum(tCnt) + ' / 10万 (' + pctStr + '%)';
-          titleTip = 'Worker: ' + fmtNum(wCnt) + ' | Pages: ' + fmtNum(pCnt) + ' | 剩余: ' + fmtNum(Math.max(0, quota - tCnt));
-        } else if (uEntry && uEntry.hasQueryToken === false) {
-          summaryText = '未设查询Token';
-        } else if (usage && usage.debugInfo) {
-          summaryText = usage.debugInfo;
+        const fullDomains = computeFullDomainsForProject(proj, account);
+        let domainInfo = '';
+        if (fullDomains.length > 0) {
+          domainInfo = '<div>自定义域: <span style="color:#10b981;">' + escapeHtml(fullDomains.join(', ')) + '</span></div>';
+        } else if (proj.subdomain && proj.subdomain.trim()) {
+          domainInfo = '<div>自定义域: <span style="color:#f59e0b;">子域 ' + escapeHtml(proj.subdomain.trim()) + ' (未设“使用”域名)</span></div>';
         }
 
-        const barHtml = \`
-          <div class="usage-trigger-box" onclick="event.stopPropagation(); toggleUsagePanel('\${escapeHtml(acc.identifier)}')" title="\${escapeHtml(titleTip)}">
-            <div class="usage-bar-track">
-              <div class="usage-seg-worker" style="width:\${wPct}%;"></div>
-              <div class="usage-seg-pages" style="width:\${pPct}%;"></div>
-            </div>
-            <span class="usage-summary-txt">\${escapeHtml(summaryText)}</span>
-          </div>
-        \`;
+        const projEnvCount = Array.isArray(proj.envs) ? proj.envs.filter(e => e.name).length : 0;
+        const envInfo = projEnvCount > 0 ? '<div>独立ENV: ' + projEnvCount + ' 项</div>' : '';
 
-        const isExpanded = expandedUsageSet.has(acc.identifier);
-        let detailInner = '';
-        if (isLoading && !usage) {
-          detailInner = '<div style="color:#64748b;">正在向 Cloudflare GraphQL 查询今日请求用量...</div>';
-        } else if (!usage || usage.totalCount === null || usage.totalCount === undefined) {
-          detailInner = \`<div style="color:#64748b; display:flex; justify-content:space-between; align-items:center;">
-            <span>\${uEntry && uEntry.hasQueryToken === false ? '请先在【账户设置】中为此服务器组配置“查询使用”API Token。' : '暂无用量数据（点击右侧刷新按钮重试）'}</span>
-            <button type="button" class="btn-refresh-usage" style="padding:3px 8px; font-size:11px;" onclick="refreshSingleUsage('\${escapeHtml(acc.identifier)}')">🔄 重试</button>
-          </div>\`;
-        } else {
-          const wCnt = Number(usage.workerCount || 0);
-          const pCnt = Number(usage.pagesCount || 0);
-          const tCnt = Number(usage.totalCount || 0);
-          const remCnt = Math.max(0, quota - tCnt);
+        return '<div class="project-item">' +
+          '<div class="project-title"><input type="checkbox" class="project-checkbox normal-checkbox" data-acc-index="' + accIndex + '" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '">' +
+          '<span class="name">' + escapeHtml(proj.name) + '</span></div>' +
+          '<div class="project-details"><div>KV: ' + escapeHtml(kvDisp) + '</div>' + domainInfo + envInfo + '<div>源: ' + escapeHtml(proj.codeUrl || '默认') + '</div></div></div>';
+      }).join('');
+    }
 
-          const renderSubItems = (items, emptyTxt) => {
-            if (!Array.isArray(items) || items.length === 0) {
-              return \`<div style="color:#94a3b8; font-size:11px;">\${emptyTxt}</div>\`;
+    function mergeEnvs(groupEnvs, projectEnvs) {
+      const map = new Map();
+      (groupEnvs || []).forEach(e => {
+        if (e && e.name) map.set(e.name, { name: e.name, value: e.value, action: e.action || 'keep' });
+      });
+      (projectEnvs || []).forEach(e => {
+        if (e && e.name) map.set(e.name, { name: e.name, value: e.value, action: e.action || 'keep' });
+      });
+      return Array.from(map.values());
+    }
+
+    document.getElementById('btnDeploySelected').addEventListener('click', async function () {
+      const btn = this, output = document.getElementById('logOutput'), cfBox = document.getElementById('cfMonitorBox');
+      const selected = [];
+      const seenKeys = new Set();
+
+      document.querySelectorAll('.normal-checkbox:checked, .dash-grp-item-cb:checked, .temp-checkbox:checked').forEach(cb => {
+        const accIndex = parseInt(cb.dataset.accIndex), account = allAccounts[accIndex];
+        if (!account) return;
+        if (cb.classList.contains('temp-checkbox')) {
+          const type = document.querySelector('.temp-type[data-acc-index="' + accIndex + '"]').value;
+          const name = document.querySelector('.temp-name[data-acc-index="' + accIndex + '"]').value.trim();
+          const kvBinding = document.querySelector('.temp-kv-binding[data-acc-index="' + accIndex + '"]').value.trim();
+          const kvName = document.querySelector('.temp-kv[data-acc-index="' + accIndex + '"]').value.trim();
+          const kvAction = document.querySelector('.temp-kv-action[data-acc-index="' + accIndex + '"]').value;
+          const codeUrl = document.querySelector('.temp-source[data-acc-index="' + accIndex + '"]').value.trim();
+          const kvs = (kvName || kvBinding) ? [{ binding: kvBinding, name: kvName, action: kvAction }] : [];
+          if (name) {
+            const key = 'temp|' + accIndex + '|' + type + '|' + name;
+            if (!seenKeys.has(key)) {
+              seenKeys.add(key);
+              selected.push({ type, account, proj: { name, kvBinding, kvName, kvAction, kvs, codeUrl: codeUrl || 'default', envs: [] } });
             }
-            return items.map(it => \`
-              <div class="usage-item-row">
-                <span style="color:#334155; word-break:break-all;" title="原始标识: \${escapeHtml(it.rawName || it.name)}">\${escapeHtml(it.name)}</span>
-                <span style="font-weight:600; color:#0f172a; font-variant-numeric:tabular-nums; flex-shrink:0;">\${fmtNum(it.count)}</span>
-              </div>
-            \`).join('');
-          };
-
-          detailInner = \`
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-              <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-                <span><span style="display:inline-block;width:9px;height:9px;background:#10b981;border-radius:2px;margin-right:4px;"></span>Worker: <strong>\${fmtNum(wCnt)}</strong></span>
-                <span><span style="display:inline-block;width:9px;height:9px;background:#3b82f6;border-radius:2px;margin-right:4px;"></span>Pages: <strong>\${fmtNum(pCnt)}</strong></span>
-                <span><span style="display:inline-block;width:9px;height:9px;background:#ffffff;border:1px solid #cbd5e1;border-radius:2px;margin-right:4px;"></span>剩余额度: <strong>\${fmtNum(remCnt)}</strong></span>
-                <span style="color:#64748b;">合计: \${fmtNum(tCnt)} / \${fmtNum(quota)}</span>
-              </div>
-              <button type="button" class="btn-refresh-usage" style="padding:3px 8px; font-size:11px;" onclick="refreshSingleUsage('\${escapeHtml(acc.identifier)}')">🔄 刷新</button>
-            </div>
-            <div class="usage-detail-grid">
-              <div class="usage-sub-card">
-                <div class="usage-sub-title" style="color:#059669;"><span>⚡ Worker 项目明细</span><span>\${fmtNum(wCnt)}</span></div>
-                \${renderSubItems(usage.workersDetails, '今日暂无 Worker 请求')}
-              </div>
-              <div class="usage-sub-card">
-                <div class="usage-sub-title" style="color:#2563eb;"><span>📄 Pages 项目明细</span><span>\${fmtNum(pCnt)}</span></div>
-                \${renderSubItems(usage.pagesDetails, '今日暂无 Pages 请求')}
-              </div>
-            </div>
-          \`;
-        }
-
-        const panelHtml = \`<div id="usagePanel_\${idx}" class="usage-detail-panel \${isExpanded ? 'active' : ''}">\${detailInner}</div>\`;
-        return { barHtml, panelHtml };
-      }
-
-      window.toggleUsagePanel = function(identifier) {
-        if (expandedUsageSet.has(identifier)) {
-          expandedUsageSet.delete(identifier);
+          }
         } else {
-          expandedUsageSet.add(identifier);
-          if (!usageCacheMap[identifier] && !usageLoadingMap[identifier]) {
-            refreshSingleUsage(identifier);
-          }
+          const type = cb.dataset.type, projId = cb.dataset.projId;
+          const key = 'proj|' + accIndex + '|' + type + '|' + projId;
+          if (seenKeys.has(key)) return;
+          seenKeys.add(key);
+          const proj = type === 'worker' ? allWorkerProjects.find(w => w.id === projId) : allPageProjects.find(p => p.id === projId);
+          if (proj) selected.push({ type, account, proj });
         }
-        renderDashboardList();
-      };
+      });
+      if (selected.length === 0) return alert('请先勾选需要部署的项目');
 
-      window.refreshSingleUsage = async function(identifier) {
-        usageLoadingMap[identifier] = true;
-        renderDashboardList();
-        try {
-          const res = await fetch('/api/usage?identifier=' + encodeURIComponent(identifier));
-          const data = await res.json();
-          if (data.success && Array.isArray(data.items) && data.items[0]) {
-            usageCacheMap[identifier] = data.items[0];
-          }
-        } catch (e) {
-          console.error('查询用量失败', e);
-        } finally {
-          usageLoadingMap[identifier] = false;
-          renderDashboardList();
-        }
-      };
+      btn.disabled = true; output.value = '开始批量部署...\\n';
+      cfBox.innerHTML = ''; cfBox.classList.remove('active');
+      const monitorSummaryItems = [];
 
-      async function refreshAllAccountsUsage() {
-        const visibleAccs = cachedAccounts.filter(a => a.show !== false);
-        visibleAccs.forEach(a => { usageLoadingMap[a.identifier] = true; });
-        renderDashboardList();
+      for (let i = 0; i < selected.length; i++) {
+        const item = selected[i];
+        output.value += '\\n[' + (i + 1) + '/' + selected.length + '] ' + item.account.identifier + ' <- ' + item.proj.name + '\\n';
+        output.scrollTop = output.scrollHeight;
         try {
-          const res = await fetch('/api/usage');
-          const data = await res.json();
-          if (data.success && Array.isArray(data.items)) {
-            data.items.forEach(item => {
-              usageCacheMap[item.identifier] = item;
+          const currentAccIndex = allAccounts.indexOf(item.account);
+          const envCb = document.querySelector('.temp-env-cb[data-acc-index="' + currentAccIndex + '"]');
+          let groupEnvs = [];
+          if (envCb && envCb.checked) {
+            document.querySelectorAll('.temp-env-list[data-acc-index="' + currentAccIndex + '"] > div').forEach(row => {
+              const name = row.querySelector('.e-name').value.trim();
+              const value = row.querySelector('.e-val').value.trim();
+              const action = row.querySelector('.e-act').value;
+              if (name) groupEnvs.push({ name, value, action });
             });
           }
-        } catch (e) {
-          console.error('批量查询用量失败', e);
-        } finally {
-          visibleAccs.forEach(a => { usageLoadingMap[a.identifier] = false; });
-          renderDashboardList();
-        }
-      }
 
-      document.getElementById('btnRefreshAllUsage').addEventListener('click', refreshAllAccountsUsage);
+          const finalEnvs = mergeEnvs(groupEnvs, item.proj.envs);
+          const projKvs = extractProjectKvs(item.proj);
+          const firstKv = projKvs[0] || { binding: '', name: '', action: 'keep' };
+          const fullDomains = computeFullDomainsForProject(item.proj, item.account);
+          const accCfEnabled = item.account.cfDomain === true;
+          const activeToken = getActiveTokenForAccount(item.account);
 
-      function renderProjectRow(acc, item, type) {
-        const isW = type === 'worker';
-        const badgeHtml = isW ? '<span class="badge badge-w">Worker</span>' : '<span class="badge badge-p">Pages</span>';
-        const subBadge = item.subdomain ? \`<span class="badge badge-sub">子域: \${escapeHtml(item.subdomain)}</span>\` : '';
-        return \`
-          <div class="item-row">
-            <div style="flex:1; min-width:180px;">
-              <div class="item-title">\${escapeHtml(item.name)} \${badgeHtml} \${subBadge}</div>
-            </div>
-            <button class="btn-primary btn-deploy-sm single-dep-btn"
-              data-acc-id="\${escapeHtml(acc.identifier)}"
-              data-type="\${type}"
-              data-proj-id="\${escapeHtml(item.id)}">部署</button>
-          </div>
-        \`;
-      }
-
-      function renderDashboardList() {
-        const container = document.getElementById('accountList');
-        const visibleAccs = cachedAccounts.filter(a => a.show !== false);
-        if (visibleAccs.length === 0) {
-          container.innerHTML = '<p style="text-align:center;color:var(--text-light);padding:20px;">暂无可用账户，请前往【账户设置】添加。</p>';
-          return;
-        }
-
-        const openAccSet = new Set();
-        container.querySelectorAll('.account-content.active').forEach(el => openAccSet.add(el.id));
-
-        let html = '';
-        visibleAccs.forEach((acc, idx) => {
-          const wIds = Array.isArray(acc.attachedWorkers) ? acc.attachedWorkers : [];
-          const pIds = Array.isArray(acc.attachedPages) ? acc.attachedPages : [];
-          const gIds = Array.isArray(acc.attachedGroups) ? acc.attachedGroups : [];
-
-          const groupSections = [];
-          const groupedWSet = new Set();
-          const groupedPSet = new Set();
-
-          gIds.forEach(gid => {
-            const grp = cachedProjectGroups.find(g => g.id === gid);
-            if (!grp) return;
-            const grpWorkers = (grp.workerIds || [])
-              .map(id => cachedWorkerProjects.find(w => w.id === id && w.show !== false))
-              .filter(Boolean);
-            const grpPages = (grp.pageIds || [])
-              .map(id => cachedPageProjects.find(p => p.id === id && p.show !== false))
-              .filter(Boolean);
-
-            if (grpWorkers.length === 0 && grpPages.length === 0) return;
-            grpWorkers.forEach(w => groupedWSet.add(w.id));
-            grpPages.forEach(p => groupedPSet.add(p.id));
-            groupSections.push({ grp, workers: grpWorkers, pages: grpPages });
-          });
-
-          const standaloneWorkers = wIds
-            .filter(id => !groupedWSet.has(id))
-            .map(id => cachedWorkerProjects.find(w => w.id === id && w.show !== false))
-            .filter(Boolean);
-
-          const standalonePages = pIds
-            .filter(id => !groupedPSet.has(id))
-            .map(id => cachedPageProjects.find(p => p.id === id && p.show !== false))
-            .filter(Boolean);
-
-          const totalCount = groupSections.reduce((sum, s) => sum + s.workers.length + s.pages.length, 0) + standaloneWorkers.length + standalonePages.length;
-          if (totalCount === 0) return;
-
-          const domStr = getAccountDomainsSummary(acc);
-          const cfBadge = acc.cfDomain ? '<span class="badge badge-cf">CF域名:开</span>' : '';
-          const domBadge = domStr ? \`<span class="badge badge-dom">使用域: \${escapeHtml(domStr)}</span>\` : '';
-          const descBadge = acc.description ? \`<span class="badge badge-desc">\${escapeHtml(acc.description)}</span>\` : '';
-          const { barHtml, panelHtml } = renderUsageBadgeAndPanel(acc, idx);
-          const contentId = 'accContent_' + idx;
-          const isOpen = openAccSet.has(contentId);
-
-          html += \`
-            <div class="account-card">
-              <div class="account-header \${isOpen ? 'active' : ''}" data-target="\${contentId}">
-                <div class="acc-header-left" onclick="toggleAccBox('\${contentId}', this.parentElement)">
-                  <span>👤 <strong>\${escapeHtml(acc.identifier)}</strong> \${descBadge} \${cfBadge} \${domBadge}</span>
-                </div>
-                <div class="acc-header-right">
-                  \${barHtml}
-                  <button class="btn-deploy-all deploy-all-btn" data-acc-id="\${escapeHtml(acc.identifier)}">🚀 全部部署</button>
-                  <span class="arrow" style="cursor:pointer;" onclick="toggleAccBox('\${contentId}', this.closest('.account-header'))">\${isOpen ? '▲' : '▼'}</span>
-                </div>
-              </div>
-              \${panelHtml}
-              <div id="\${contentId}" class="account-content \${isOpen ? 'active' : ''}">
-          \`;
-
-          groupSections.forEach((sec, gIdx) => {
-            const grpBodyId = \`grpBody_\${idx}_\${gIdx}\`;
-            html += \`
-              <div class="group-header-card">
-                <div class="group-title-area" onclick="toggleGroupBox('\${grpBodyId}', this)">
-                  <span style="font-size:14px;">📁</span>
-                  <strong style="font-size:13px; color:#1e3a8a;">\${escapeHtml(sec.grp.name)}</strong>
-                  <span class="badge badge-p">共 \${sec.workers.length + sec.pages.length} 项</span>
-                  <span class="grp-arrow" style="font-size:11px; color:#3b82f6;">▼</span>
-                </div>
-                <button class="btn-deploy-group deploy-group-btn"
-                  data-acc-id="\${escapeHtml(acc.identifier)}"
-                  data-grp-id="\${escapeHtml(sec.grp.id)}">⚡ 部署本组</button>
-              </div>
-              <div id="\${grpBodyId}" class="group-body">
-            \`;
-            sec.workers.forEach(w => { html += renderProjectRow(acc, w, 'worker'); });
-            sec.pages.forEach(p => { html += renderProjectRow(acc, p, 'page'); });
-            html += '</div>';
-          });
-
-          standaloneWorkers.forEach(w => { html += renderProjectRow(acc, w, 'worker'); });
-          standalonePages.forEach(p => { html += renderProjectRow(acc, p, 'page'); });
-
-          html += '</div></div>';
-        });
-
-        container.innerHTML = html || '<p style="text-align:center;color:var(--text-light);padding:20px;">暂无可用任务，请前往【账户设置】勾选关联项目或分组。</p>';
-        bindEvents();
-      }
-
-      async function loadAccounts() {
-        const res = await fetch('/api/accounts');
-        const data = await res.json();
-        cachedAccounts = data.accounts || [];
-        cachedWorkerProjects = data.workerProjects || [];
-        cachedPageProjects = data.pageProjects || [];
-        cachedProjectGroups = data.projectGroups || [];
-        renderDashboardList();
-        refreshAllAccountsUsage();
-      }
-
-      window.toggleAccBox = function(contentId, headerEl) {
-        const target = document.getElementById(contentId);
-        if (!target) return;
-        const isActive = target.classList.contains('active');
-        target.classList.toggle('active', !isActive);
-        headerEl.classList.toggle('active', !isActive);
-        const arrow = headerEl.querySelector('.arrow');
-        if (arrow) arrow.textContent = isActive ? '▼' : '▲';
-      };
-
-      window.toggleGroupBox = function(bodyId, titleEl) {
-        const body = document.getElementById(bodyId);
-        if (!body) return;
-        const isHidden = body.style.display === 'none';
-        body.style.display = isHidden ? 'block' : 'none';
-        const arrow = titleEl.querySelector('.grp-arrow');
-        if (arrow) arrow.textContent = isHidden ? '▼' : '▶';
-      };
-
-      function mergeEnvs(accEnvs, projEnvs) {
-        const map = new Map();
-        (accEnvs || []).forEach(e => { if (e && e.name) map.set(e.name, e); });
-        (projEnvs || []).forEach(e => { if (e && e.name) map.set(e.name, e); });
-        return Array.from(map.values());
-      }
-
-      function computeFullDomainsForProject(acc, projSubdomain) {
-        const sub = String(projSubdomain || '').trim().replace(/^\\.+|\\.+$/g, '').toLowerCase();
-        if (!sub) return [];
-        let domains = [];
-        if (Array.isArray(acc.customDomains) && acc.customDomains.length > 0) {
-          domains = acc.customDomains.filter(d => d && d.show).map(d => d.domain);
-        } else if (acc.domain) {
-          domains = String(acc.domain).split(/[\\s,;，；]+/).map(s => s.trim()).filter(Boolean);
-        }
-        const res = [];
-        domains.forEach(d => {
-          const clean = String(d).replace(/^https?:\\/\\//i, '').replace(/^\\.+|\\.+$/g, '').toLowerCase();
-          if (!clean) return;
-          const full = clean.startsWith(sub + '.') ? clean : (sub + '.' + clean);
-          if (!res.includes(full)) res.push(full);
-        });
-        return res;
-      }
-
-      async function deploySingleItem(acc, type, item, output, triggerSource = '常用部署') {
-        const mergedEnvs = mergeEnvs(acc.envs, item.envs);
-        const itemKvs = Array.isArray(item.kvs) && item.kvs.length > 0
-          ? item.kvs
-          : (item.kvName ? [{ binding: item.kvBinding || '', name: item.kvName, action: item.kvAction || 'keep' }] : []);
-        const firstKv = itemKvs[0] || { binding: '', name: '', action: 'keep' };
-        const serverLabel = acc.identifier + (acc.description ? ' - ' + acc.description : '') + ' (' + acc.accountId + ')';
-        const fullDomains = computeFullDomainsForProject(acc, item.subdomain || '');
-        const customDomainStr = fullDomains.join(', ');
-        const deployToken = getAccountDeployToken(acc);
-
-        const isW = type === 'worker';
-        const url = isW ? '/api/deploy-worker' : '/api/deploy-pages';
-        const payload = isW ? {
-          accountId: acc.accountId,
-          apiToken: deployToken,
-          kvBinding: firstKv.binding || '',
-          kvName: firstKv.name || '',
-          kvAction: firstKv.action || 'keep',
-          kvs: itemKvs,
-          workerName: item.name,
-          codeUrl: item.codeUrl || 'default',
-          envs: mergedEnvs,
-          subdomain: item.subdomain || '',
-          customDomain: customDomainStr,
-          cfDomain: acc.cfDomain === true,
-          serverLabel,
-          triggerSource
-        } : {
-          accountId: acc.accountId,
-          apiToken: deployToken,
-          kvBinding: firstKv.binding || '',
-          kvName: firstKv.name || '',
-          kvAction: firstKv.action || 'keep',
-          kvs: itemKvs,
-          projectName: item.name,
-          zipUrl: item.codeUrl || 'default',
-          envs: mergedEnvs,
-          subdomain: item.subdomain || '',
-          customDomain: customDomainStr,
-          serverLabel,
-          triggerSource
-        };
-
-        try {
-          const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+          const payload = {
+            type: item.type, id: item.account.accountId, token: activeToken,
+            kvBinding: firstKv.binding, kv: firstKv.name, kvAction: firstKv.action, kvs: projKvs,
+            name: item.proj.name, source: item.proj.codeUrl || 'default',
+            envs: finalEnvs,
+            customDomain: fullDomains,
+            subdomain: item.proj.subdomain || '',
+            cfDomain: accCfEnabled,
+            serverLabel: item.account.identifier + (item.account.description ? ' - ' + item.account.description : '') + ' (' + item.account.accountId + ')',
+            triggerSource: '常用部署'
+          };
+          const res = await fetch('/api/deploy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           const data = await res.json();
           output.value += (data.logs || []).join('\\n') + '\\n';
-          output.scrollTop = output.scrollHeight;
-          return data;
-        } catch (err) {
-          output.value += '[错误] ' + err.message + '\\n';
-          output.scrollTop = output.scrollHeight;
-          return { success: false, error: err.message };
-        }
-      }
 
-      function bindEvents() {
-        document.querySelectorAll('.single-dep-btn').forEach(btn => btn.addEventListener('click', async function (e) {
-          e.stopPropagation();
-          const acc = cachedAccounts.find(a => a.identifier === this.dataset.accId);
-          const type = this.dataset.type;
-          const projId = this.dataset.projId;
-          const item = type === 'worker'
-            ? cachedWorkerProjects.find(w => w.id === projId)
-            : cachedPageProjects.find(p => p.id === projId);
-          if (!acc || !item) return;
-
-          updateMonitorBanner([]);
-          const output = document.getElementById('logOutput');
-          output.value = \`>>> 开始部署 [\${item.name}]...\\n\`;
-
-          const data = await deploySingleItem(acc, type, item, output, '常用部署');
-          const monitorLines = [];
           if (data.success) {
-            if (type === 'worker' && acc.cfDomain && data.cfDomain) {
-              monitorLines.push(\`🌐 [\${item.name}] CF域名已开启（Production 开启 / Preview 关闭）：\${data.cfDomain}\`);
-            } else if (type === 'page' && data.cfDomain) {
-              monitorLines.push(\`🌐 [\${item.name}] Pages 域名：\${data.cfDomain}\`);
+            const parts = [];
+            if (item.type === 'worker' && accCfEnabled && data.cfDomain) {
+              parts.push('CF域名: ' + data.cfDomain);
             }
             if (Array.isArray(data.customDomains) && data.customDomains.length > 0) {
-              monitorLines.push(\`🔗 [\${item.name}] 已绑定自定义域名：\${data.customDomains.join(', ')}\`);
+              parts.push('自定义域名: ' + data.customDomains.join(', '));
+            }
+            if (parts.length > 0) {
+              monitorSummaryItems.push('[' + item.account.identifier + '] ' + item.proj.name + ' -> ' + parts.join(' | '));
             }
           }
-          updateMonitorBanner(monitorLines);
-        }));
-
-        document.querySelectorAll('.deploy-group-btn').forEach(btn => btn.addEventListener('click', async function (e) {
-          e.stopPropagation();
-          const acc = cachedAccounts.find(a => a.identifier === this.dataset.accId);
-          const grp = cachedProjectGroups.find(g => g.id === this.dataset.grpId);
-          if (!acc || !grp) return;
-
-          const tasks = [];
-          (grp.workerIds || []).forEach(id => {
-            const w = cachedWorkerProjects.find(x => x.id === id && x.show !== false);
-            if (w) tasks.push({ type: 'worker', item: w });
-          });
-          (grp.pageIds || []).forEach(id => {
-            const p = cachedPageProjects.find(x => x.id === id && x.show !== false);
-            if (p) tasks.push({ type: 'page', item: p });
-          });
-
-          if (tasks.length === 0) return alert('该分组下暂无可部署的项目');
-          if (!confirm(\`确定要一键部署 [\${acc.identifier}] 下的分组【\${grp.name}】（共 \${tasks.length} 个项目）吗？\`)) return;
-
-          updateMonitorBanner([]);
-          const output = document.getElementById('logOutput');
-          output.value = \`=== ⚡ 开始分组部署 [\${acc.identifier} / \${grp.name}] (共 \${tasks.length} 项) ===\\n\\n\`;
-
-          const monitorLines = [];
-          for (let i = 0; i < tasks.length; i++) {
-            const t = tasks[i];
-            output.value += \`[\${i + 1}/\${tasks.length}] 部署 \${t.type === 'worker' ? 'Worker' : 'Pages'}: \${t.item.name}...\\n\`;
-            output.scrollTop = output.scrollHeight;
-            const data = await deploySingleItem(acc, t.type, t.item, output, \`分组部署:\${grp.name}\`);
-            if (data.success) {
-              if (t.type === 'worker' && acc.cfDomain && data.cfDomain) {
-                monitorLines.push(\`🌐 [\${t.item.name}] CF域名已开启：\${data.cfDomain}\`);
-              } else if (t.type === 'page' && data.cfDomain) {
-                monitorLines.push(\`🌐 [\${t.item.name}] Pages 域名：\${data.cfDomain}\`);
-              }
-              if (Array.isArray(data.customDomains) && data.customDomains.length > 0) {
-                monitorLines.push(\`🔗 [\${t.item.name}] 已绑定自定义域名：\${data.customDomains.join(', ')}\`);
-              }
-            }
-            output.value += '----------------------------------------\\n\\n';
-          }
-          output.value += \`=== ✅ 分组【\${grp.name}】部署任务完成 ===\\n\`;
-          output.scrollTop = output.scrollHeight;
-          updateMonitorBanner(monitorLines);
-        }));
-
-        document.querySelectorAll('.deploy-all-btn').forEach(btn => btn.addEventListener('click', async function (e) {
-          e.stopPropagation();
-          const acc = cachedAccounts.find(a => a.identifier === this.dataset.accId);
-          if (!acc) return;
-
-          const taskMap = new Map();
-          const gIds = Array.isArray(acc.attachedGroups) ? acc.attachedGroups : [];
-          gIds.forEach(gid => {
-            const grp = cachedProjectGroups.find(g => g.id === gid);
-            if (!grp) return;
-            (grp.workerIds || []).forEach(id => {
-              const w = cachedWorkerProjects.find(x => x.id === id && x.show !== false);
-              if (w) taskMap.set('w_' + w.id, { type: 'worker', item: w });
-            });
-            (grp.pageIds || []).forEach(id => {
-              const p = cachedPageProjects.find(x => x.id === id && x.show !== false);
-              if (p) taskMap.set('p_' + p.id, { type: 'page', item: p });
-            });
-          });
-          (acc.attachedWorkers || []).forEach(id => {
-            const w = cachedWorkerProjects.find(x => x.id === id && x.show !== false);
-            if (w && !taskMap.has('w_' + w.id)) taskMap.set('w_' + w.id, { type: 'worker', item: w });
-          });
-          (acc.attachedPages || []).forEach(id => {
-            const p = cachedPageProjects.find(x => x.id === id && x.show !== false);
-            if (p && !taskMap.has('p_' + p.id)) taskMap.set('p_' + p.id, { type: 'page', item: p });
-          });
-
-          const tasks = Array.from(taskMap.values());
-          if (tasks.length === 0) return;
-          if (!confirm(\`确定要一键部署 [\${acc.identifier}] 下的全部 \${tasks.length} 个任务吗？\`)) return;
-
-          updateMonitorBanner([]);
-          const output = document.getElementById('logOutput');
-          output.value = \`=== 🚀 开始批量部署 [\${acc.identifier}] (共 \${tasks.length} 项) ===\\n\\n\`;
-
-          const monitorLines = [];
-          for (let i = 0; i < tasks.length; i++) {
-            const t = tasks[i];
-            output.value += \`[\${i + 1}/\${tasks.length}] 部署 \${t.type === 'worker' ? 'Worker' : 'Pages'}: \${t.item.name}...\\n\`;
-            output.scrollTop = output.scrollHeight;
-            const data = await deploySingleItem(acc, t.type, t.item, output, '批量部署');
-            if (data.success) {
-              if (t.type === 'worker' && acc.cfDomain && data.cfDomain) {
-                monitorLines.push(\`🌐 [\${t.item.name}] CF域名已开启：\${data.cfDomain}\`);
-              } else if (t.type === 'page' && data.cfDomain) {
-                monitorLines.push(\`🌐 [\${t.item.name}] Pages 域名：\${data.cfDomain}\`);
-              }
-              if (Array.isArray(data.customDomains) && data.customDomains.length > 0) {
-                monitorLines.push(\`🔗 [\${t.item.name}] 已绑定自定义域名：\${data.customDomains.join(', ')}\`);
-              }
-            }
-            output.value += '----------------------------------------\\n\\n';
-          }
-          output.value += \`=== ✅ 批量部署任务完成 ===\\n\`;
-          output.scrollTop = output.scrollHeight;
-          updateMonitorBanner(monitorLines);
-        }));
+        } catch (e) { output.value += '[错误] ' + e.message + '\\n'; }
+        output.scrollTop = output.scrollHeight;
       }
-      loadAccounts();
-    })();
+
+      if (monitorSummaryItems.length > 0) {
+        cfBox.innerHTML = '<b>🌐 域名状态汇总（CF域名 / 已绑定自定义域名）：</b><br>' + monitorSummaryItems.map(escapeHtml).join('<br>');
+        cfBox.classList.add('active');
+      }
+
+      output.value += '\\n========== 部署结束 ==========\\n';
+      btn.disabled = false;
+      loadTodayUsage();
+    });
+
+    loadAccounts();
   </script>
 </body></html>`;
 }
 
-// ==================== 账户与项目设置页面 ====================
+// ==================== 账户与项目配置管理页面 ====================
 function getAccountsPage() {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户设置</title><style>${GLOBAL_STYLE}
-    .header-actions { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
-    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
-    .btn-sm { padding: 8px 14px; font-size: 13px; border-radius: 6px; }
-    .acc-item { display: flex; justify-content: space-between; align-items: center; padding: 14px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; background: #fff; gap: 10px; flex-wrap: wrap; }
-    .acc-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; }
-    .acc-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${GLOBAL_STYLE}
+    .action-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
+    .action-bar button { padding: 10px; font-size: 13px; }
 
-    .section-box { margin-bottom: 16px; padding: 14px; border-radius: 8px; border: 1px solid var(--border); background: #fafbfc; }
-    .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
-    .section-header-clickable { display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; }
-    .section-title { font-size: 14px; font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; }
-    .sub-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; background: #fff; margin-bottom: 10px; }
+    .zone-card { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; background: #fff; overflow: hidden; }
+    .zone-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: #fafbfc; cursor: pointer; user-select: none; transition: 0.2s; }
+    .zone-header:hover { background: #f1f2f6; }
+    .zone-title { font-size: 15px; font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .zone-badge { font-size: 11px; background: #fff7ed; color: var(--primary); border: 1px solid #fed7aa; padding: 2px 8px; border-radius: 99px; font-weight: 500; }
+    .zone-header-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .zone-arrow { color: #94a3b8; font-size: 12px; width: 16px; text-align: center; }
+    .zone-body { display: none; padding: 16px 18px; border-top: 1px solid var(--border); background: #fff; }
+    .zone-body.active { display: block; }
 
-    .badge { display: inline-block; padding: 2px 6px; font-size: 11px; border-radius: 4px; font-weight: 500; }
-    .badge-w { background: #fff7ed; color: #ea580c; border: 1px solid #ffedd5; }
-    .badge-p { background: #eff6ff; color: #2563eb; border: 1px solid #dbeafe; }
-    .badge-g { background: #eef2ff; color: #4f46e5; border: 1px solid #c7d2fe; }
-    .badge-cf { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
-    .badge-dom { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
-    .badge-tok { background: #fef9c3; color: #a16207; border: 1px solid #fde047; }
-    .badge-desc { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+    .hidden-proj-wrapper { margin-top: 12px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; overflow: hidden; }
+    .hidden-proj-header { padding: 8px 12px; font-size: 12px; font-weight: 500; color: #64748b; cursor: pointer; display: flex; justify-content: space-between; align-items: center; user-select: none; transition: 0.2s; }
+    .hidden-proj-header:hover { background: #f1f5f9; color: #334155; }
+    .hidden-proj-body { display: none; padding: 8px 10px; border-top: 1px dashed #cbd5e1; background: #fff; }
+    .hidden-proj-body.active { display: block; }
 
-    .tag-role { display: inline-block; padding: 1px 5px; font-size: 10px; border-radius: 4px; font-weight: 600; white-space: nowrap; }
-    .tag-role-deploy { background: #ffedd5; color: #c2410c; border: 1px solid #fed7aa; }
-    .tag-role-query { background: #dbeafe; color: #1d4ed8; border: 1px solid #bfdbfe; }
-    .tag-role-backup { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
+    .account-item { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; background: #fff; overflow: hidden; }
+    .account-item:last-child { margin-bottom: 0; }
+    .account-header { background: #fafbfc; padding: 12px 16px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; user-select: none; transition: 0.2s; }
+    .account-header:hover { background: #f1f2f6; }
+    .account-header-left { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .account-header-left h3 { font-size: 15px; font-weight: 600; margin: 0; color: #1e293b; }
+    .account-header-right { display: flex; gap: 4px; flex-shrink: 0; align-items: center; }
 
-    .proj-item-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: #fff; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .attach-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; max-height: 220px; overflow-y: auto; padding: 4px; }
-    .attach-checkbox-card { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; cursor: pointer; font-size: 13px; transition: 0.15s; }
-    .attach-checkbox-card:hover { border-color: var(--primary); background: #fff7ed; }
+    .project-list { display: none; padding: 15px; border-top: 1px solid var(--border); }
+    .project-list.active { display: block; }
 
-    .token-row-card { display: flex; align-items: center; gap: 6px; padding: 8px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; margin-bottom: 6px; flex-wrap: wrap; }
-    .domain-chip-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-    .domain-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font-size: 12px; cursor: pointer; user-select: none; }
-    .domain-chip.used { border-color: #7e22ce; background: #f3e8ff; color: #6b21a8; font-weight: 600; }
+    .project-detail { background: #fafbfc; border: 1px solid #eaedf1; padding: 10px 12px; margin: 6px 0; border-radius: 6px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .project-detail:first-child { margin-top: 0; }
+    .project-detail:last-child { margin-bottom: 0; }
+    .project-detail-info { flex: 1; min-width: 0; color: #64748b; line-height: 1.5; }
+    .project-detail-info b { color: #334155; font-size: 13px; }
+    .project-detail-actions { display: flex; gap: 4px; flex-shrink: 0; margin-left: 10px; }
 
-    .alias-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+    .pgrp-card { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; background: #fff; overflow: hidden; }
+    .pgrp-card:last-child { margin-bottom: 0; }
+    .pgrp-header { display: flex; justify-content: space-between; align-items: center; padding: 11px 14px; background: #fafbfc; cursor: pointer; user-select: none; transition: 0.2s; }
+    .pgrp-header:hover { background: #f1f2f6; }
+    .pgrp-header-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .pgrp-name-text { font-size: 14px; font-weight: 600; color: #1e293b; }
+    .pgrp-header-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .pgrp-body { display: none; padding: 12px 14px; border-top: 1px solid #e2e8f0; background: #fff; }
+    .pgrp-body.active { display: block; }
+    .pgrp-bound-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .bound-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #f8fafc; border: 1px solid #cbd5e1; color: #334155; }
+    .bound-chip .unbind-x { color: #ef4444; cursor: pointer; font-weight: 700; padding: 0 2px; }
+    .bound-chip .unbind-x:hover { color: #b91c1c; }
 
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    @media (max-width: 580px) { .form-grid { grid-template-columns: 1fr; } }
-    .field-label { display: block; font-size: 12px; font-weight: 500; color: #475569; margin-bottom: 4px; }
+    .att-grp-block { border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; background: #fff; overflow: hidden; }
+    .att-grp-block:last-child { margin-bottom: 0; }
+    .att-grp-header { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: #f1f5f9; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #334155; user-select: none; }
+    .att-grp-body { display: none; padding: 8px 10px; border-top: 1px solid #e2e8f0; background: #fafbfc; }
+    .att-grp-body.active { display: block; }
+
+    .tag-pill { display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 4px; background: #f1f5f9; color: #475569; margin-right: 4px; margin-top: 3px; }
+    .tag-pill.worker { background: #fff7ed; color: #c2410c; border: 1px solid #ffedd5; }
+    .tag-pill.page { background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe; }
+    .tag-pill.grp { background: #f3e8ff; color: #6d28d9; border: 1px solid #ddd6fe; }
+    .tag-pill.domain { background: #ecfdf5; color: #047857; border: 1px solid #d1fae5; }
+    .tag-pill.cf-on { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .tag-pill.cf-off { background: #f1f5f9; color: #64748b; }
+
+    .tok-status-pill { font-size: 10.5px; padding: 2px 6px; border-radius: 4px; font-weight: 500; flex-shrink: 0; }
+    .tok-status-ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .tok-status-empty { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+
+    .attach-box { background: #f8fafc; padding: 10px; border: 1px solid #e2e8f0; border-radius: 6px; max-height: 220px; overflow-y: auto; }
+    .attach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+    .attach-item { display: flex; align-items: center; font-size: 13px; color: #334155; cursor: pointer; padding: 4px 6px; border-radius: 4px; background: #fff; border: 1px solid #eaedf1; }
+    .attach-item:hover { border-color: var(--primary); }
+
+    .prefix-manage-row { display: flex; gap: 6px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; }
+    .prefix-manage-row input { flex: 1; padding: 7px 10px !important; font-size: 12px !important; background: #fff !important; }
+
+    .form-group { margin-bottom: 12px; }
+    label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
+    .add-btn { background: #e2e8f0; color: #475569; padding: 8px 12px; font-size: 13px; margin-top: 4px; }
+    .add-btn:hover { background: #cbd5e1; }
+
+    /* 组标识与组说明平分宽度（不收起） */
+    .id-desc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }
+    @media (max-width: 600px) { .id-desc-grid { grid-template-columns: 1fr; } }
+
+    /* 弹窗内折叠区块（默认收起） */
+    .sub-collapse { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; background: #fff; overflow: hidden; }
+    .sub-collapse-header { background: #f8fafc; padding: 10px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; color: #1e293b; user-select: none; }
+    .sub-collapse-header:hover { background: #f1f5f9; }
+    .sub-collapse-body { display: none; padding: 12px 14px; border-top: 1px solid #e2e8f0; background: #fafbfc; }
+    .sub-collapse-body.active { display: block; }
+
+    .two-col-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 600px) { .two-col-grid { grid-template-columns: 1fr; } }
+
+    .sub-inner-box { border: 1px dashed #cbd5e1; border-radius: 8px; background: #fff; margin-top: 10px; overflow: hidden; }
+    .sub-inner-header { padding: 8px 12px; background: #f1f5f9; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; color: #334155; user-select: none; }
+    .sub-inner-body { display: none; padding: 10px 12px; border-top: 1px dashed #cbd5e1; }
+    .sub-inner-body.active { display: block; }
+
+    .list-item-card { display: flex; gap: 6px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; padding: 7px 8px; border-radius: 6px; margin-bottom: 6px; flex-wrap: wrap; }
   </style></head><body>
-  <div class="container" style="max-width: 820px;">
+  <div class="container">
     <div class="card">
-      <div class="header-actions">
-        <h2 style="margin:0;">⚙️ 服务器及项目配置</h2>
-        <div class="btn-group">
-          <button id="btnManageProjects" class="btn-primary btn-sm" style="background:#3b82f6;">📦 项目设置</button>
-          <button id="btnAdd" class="btn-primary btn-sm">➕ 新增服务器</button>
-          <button id="btnBackup" class="btn-primary btn-sm" style="background:#64748b;">💾 备份/导出</button>
+      <h2>⚙️ 账户与项目配置管理</h2>
+
+      <div class="action-bar">
+        <button id="btnBackup" class="btn-primary" style="background:#10b981;">📦 备份配置</button>
+        <button id="btnShowRestore" class="btn-primary" style="background:#f59e0b;">⏪ 恢复配置</button>
+        <button id="btnExport" class="btn-primary" style="background:#8b5cf6;">📤 导出全部</button>
+        <button id="btnImport" class="btn-primary" style="background:#3b82f6;">📥 导入配置</button>
+        <input type="file" id="importFile" style="display:none" accept=".json">
+      </div>
+
+      <!-- ==================== 第一区：服务器设置（账户组） ==================== -->
+      <div class="zone-card">
+        <div class="zone-header" data-zone="zone1Body">
+          <div class="zone-title">🖥️ 服务器设置 <span class="zone-badge" id="zone1Count">0 组</span></div>
+          <div class="zone-header-right">
+            <button id="btnAddAccount" class="btn-primary" style="padding: 6px 12px; font-size: 12px;">➕ 添加服务器组</button>
+            <span class="zone-arrow">▼</span>
+          </div>
+        </div>
+        <div id="zone1Body" class="zone-body">
+          <div id="accountList"></div>
         </div>
       </div>
 
-      <div class="section-box" style="background: #f8fafc; border: 1px dashed #cbd5e1;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
-          <span style="font-size:13px; font-weight:600; color:#334155;">🔗 缺省链接前缀（可多条管理，单选启用）</span>
-          <span id="prefixSavedTip" style="font-size:12px; color:#10b981; display:none;">✅ 已保存</span>
+      <!-- ==================== 第二区：Worker 项目区 ==================== -->
+      <div class="zone-card">
+        <div class="zone-header" data-zone="zone2Body">
+          <div class="zone-title">🚀 Worker 项目区 <span class="zone-badge" id="zone2Count">0 项</span></div>
+          <div class="zone-header-right">
+            <button id="btnAddGlobalWorker" class="btn-primary" style="padding: 6px 12px; font-size: 12px;">➕ 新增 Worker 项目</button>
+            <span class="zone-arrow">▼</span>
+          </div>
         </div>
-        <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-          <input type="text" id="newPrefixInput" placeholder="输入新的前缀地址，如 https://raw.githubusercontent.com/user/repo/main/" style="flex:1; min-width:220px;">
-          <button type="button" id="btnAddPrefix" class="btn-primary btn-sm" style="background:#0ea5e9;">➕ 添加前缀</button>
+        <div id="zone2Body" class="zone-body">
+          <div id="globalWorkerList"></div>
         </div>
-        <div id="prefixListContainer" style="display:flex; flex-direction:column; gap:6px;"></div>
       </div>
 
-      <div id="accountsContainer"></div>
-      <div class="nav-links"><a href="/dashboard">⬅️ 返回常用部署</a><a href="/records">📜 部署记录</a><a href="/">🏠 返回主页</a></div>
+      <!-- ==================== 第三区：Pages 项目区 ==================== -->
+      <div class="zone-card">
+        <div class="zone-header" data-zone="zone3Body">
+          <div class="zone-title">📄 Pages 项目区 <span class="zone-badge" id="zone3Count">0 项</span></div>
+          <div class="zone-header-right">
+            <button id="btnAddGlobalPage" class="btn-primary" style="padding: 6px 12px; font-size: 12px;">➕ 新增 Pages 项目</button>
+            <span class="zone-arrow">▼</span>
+          </div>
+        </div>
+        <div id="zone3Body" class="zone-body">
+          <div id="globalPageList"></div>
+        </div>
+      </div>
+
+      <!-- ==================== 项目分组设置区（Worker/Pages 设置区下） ==================== -->
+      <div class="zone-card">
+        <div class="zone-header" data-zone="zoneGroupBody">
+          <div class="zone-title">📦 项目分组设置 <span class="zone-badge" id="zoneGroupCount">0 组</span></div>
+          <div class="zone-header-right">
+            <button id="btnAddProjectGroup" class="btn-primary" style="padding: 6px 12px; font-size: 12px;">➕ 新建分组</button>
+            <span class="zone-arrow">▼</span>
+          </div>
+        </div>
+        <div id="zoneGroupBody" class="zone-body">
+          <div id="projectGroupList"></div>
+        </div>
+      </div>
+
+      <!-- ==================== 额度项目标签设置区 ==================== -->
+      <div class="zone-card">
+        <div class="zone-header" data-zone="zoneQuotaAliasBody">
+          <div class="zone-title">🏷️ 额度项目标签设置 <span class="zone-badge" id="zoneQuotaAliasCount">0 项</span></div>
+          <div class="zone-header-right">
+            <button id="btnAddQuotaAlias" class="btn-primary" style="padding: 6px 12px; font-size: 12px;">➕ 添加别名</button>
+            <span class="zone-arrow">▼</span>
+          </div>
+        </div>
+        <div id="zoneQuotaAliasBody" class="zone-body">
+          <div id="quotaAliasList"></div>
+          <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+            <button id="btnSaveQuotaAliases" class="btn-primary" style="padding: 7px 16px; font-size: 12px;">保存项目别名</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 缺省地址前缀模块 ==================== -->
+      <div class="zone-card" style="margin-bottom: 0;">
+        <div class="zone-header" data-zone="zonePrefixBody">
+          <div class="zone-title">🔗 缺省地址前缀 <span class="zone-badge" id="prefixCountBadge">0 个</span></div>
+          <div class="zone-header-right">
+            <span class="zone-arrow">▼</span>
+          </div>
+        </div>
+        <div id="zonePrefixBody" class="zone-body">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <select id="sysDefaultPrefixSelect" style="flex:1;">
+              <option value="">（无缺省前缀）</option>
+            </select>
+            <button id="btnOpenPrefixModal" class="btn-primary" style="padding: 9px 14px; font-size: 13px; flex-shrink: 0;">⚙️ 设置</button>
+          </div>
+          <p style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
+            部署时，若填写的源地址未以 http/https 开头，将自动在前面拼接当前选中的缺省前缀。<br>
+            点击右侧“设置”可对前缀进行新增、修改、删除与排序；新增或保存前缀时，若末尾不是 "/" 将自动补充。
+          </p>
+        </div>
+      </div>
+
+      <div class="nav-links">
+        <a href="/dashboard">📋 常用部署</a>
+        <a href="/records">📜 部署记录</a>
+        <a href="/">🏠 返回主页</a>
+      </div>
     </div>
   </div>
 
-  <!-- 1. 服务器编辑弹窗 -->
+  <!-- 缺省地址前缀设置弹窗 -->
+  <div id="prefixModal" class="modal">
+    <div class="modal-content" style="max-width: 560px;">
+      <h3 style="margin-bottom:14px; font-size:16px;">🔗 缺省地址前缀设置</h3>
+      <div style="display:flex; gap:8px; margin-bottom:14px;">
+        <input type="text" id="newPrefixInput" placeholder="输入前缀，如 https://raw.githubusercontent.com/用户/库/main（未填末尾/将自动补充）" style="flex:1;">
+        <button id="btnAddPrefixItem" class="btn-primary" style="padding:0 14px; font-size:13px; flex-shrink:0;">➕ 添加</button>
+      </div>
+      <div id="prefixManageList" style="max-height: 300px; overflow-y: auto;"></div>
+      <div style="display:flex; gap:10px; margin-top:18px;">
+        <button id="btnSavePrefixModal" class="btn-primary" style="flex:1; padding:10px;">保存设置</button>
+        <button id="btnCancelPrefixModal" class="btn-danger" style="flex:1; padding:10px; background:#f1f5f9; color:#475569;">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 第一区：服务器组编辑弹窗 -->
   <div id="editModal" class="modal">
     <div class="modal-content">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 id="modalTitle" style="margin:0;">编辑服务器配置</h3>
-        <button type="button" class="btn-icon closeModalBtn" style="font-size:16px;">✖</button>
-      </div>
-      <input type="hidden" id="editOriginalIdentifier">
+      <h3 id="modalTitle" style="margin-bottom:14px; font-size:16px;">编辑服务器组</h3>
 
-      <!-- 组标识与组说明（保持展开，平分宽度） -->
-      <div class="form-grid" style="margin-bottom:12px;">
-        <div>
-          <label class="field-label">组标识名称 *</label>
-          <input type="text" id="editIdentifier" placeholder="例如：主账号1 / 备用节点">
+      <!-- 组标识名称 + 组说明，两者平分宽度，不收起 -->
+      <div class="id-desc-grid">
+        <div class="form-group" style="margin-bottom:0;">
+          <label>组标识名称</label>
+          <input type="text" id="editIdentifier" placeholder="任意自定义名称">
         </div>
-        <div>
-          <label class="field-label">组说明</label>
-          <input type="text" id="editDescription" placeholder="例如：主力生产账号 / 专用测试组">
+        <div class="form-group" style="margin-bottom:0;">
+          <label>组说明</label>
+          <input type="text" id="editDescription" placeholder="例如：主力节点 / 备用账号">
         </div>
       </div>
 
       <!-- 1. 账户信息（默认收起） -->
-      <div class="section-box">
-        <div class="section-header-clickable" data-collapse="secAccountInfoBody">
-          <div class="section-title">
-            <span>👤 账户信息</span>
-            <span id="activeTokenBadge" class="badge badge-tok">当前使用: 未设置</span>
-          </div>
-          <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
+      <div class="sub-collapse">
+        <div class="sub-collapse-header" data-sub="accInfoBody">
+          <span>👤 账户信息</span>
+          <span class="sub-arrow">▼</span>
         </div>
-        <div id="secAccountInfoBody" style="display:none; margin-top:12px; border-top:1px solid #e2e8f0; padding-top:12px;">
-          <div class="form-grid" style="margin-bottom:10px;">
-            <div>
-              <label class="field-label">CF 登录账号</label>
-              <input type="text" id="editCfAccount" placeholder="Cloudflare 登录邮箱/账号">
+        <div id="accInfoBody" class="sub-collapse-body">
+          <div class="two-col-grid">
+            <div class="form-group">
+              <label>Cloudflare 登录账号</label>
+              <input type="text" id="editCfAccount" placeholder="例如：name@example.com">
             </div>
-            <div>
-              <label class="field-label">CF 登录密码</label>
+            <div class="form-group">
+              <label>Cloudflare 登录密码</label>
               <div class="pwd-wrap">
-                <input type="password" id="editCfPassword" placeholder="Cloudflare 登录密码">
+                <input type="password" id="editCfPassword" placeholder="输入 CF 登录密码">
                 <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
               </div>
-            </div>
-            <div>
-              <label class="field-label">对应邮箱登录密码</label>
-              <div class="pwd-wrap">
-                <input type="password" id="editEmailPassword" placeholder="注册邮箱登录密码">
-                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-              </div>
-            </div>
-            <div>
-              <label class="field-label">Account ID *</label>
-              <input type="text" id="editAccountId" placeholder="Cloudflare Account ID">
             </div>
           </div>
-
-          <div style="margin-bottom:12px;">
-            <label class="field-label">API Key (Global API Key)</label>
+          <div class="two-col-grid">
+            <div class="form-group">
+              <label>对应邮箱登录密码</label>
+              <div class="pwd-wrap">
+                <input type="password" id="editEmailPassword" placeholder="输入邮箱密码">
+                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Account ID</label>
+              <input type="text" id="editAccountId" placeholder="例如：8ab2...c8d0">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>API Key</label>
             <div class="pwd-wrap">
-              <input type="password" id="editApiKey" placeholder="Global API Key（选填）">
+              <input type="password" id="editApiKey" placeholder="Global API Key（可选）">
               <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
             </div>
           </div>
 
-          <!-- API Token 区 -->
-          <div class="sub-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
-              <span style="font-size:13px; font-weight:600; color:#334155;">🔑 API Token 区</span>
-              <span id="tokenSectionActiveHint" class="badge badge-tok">当前使用: 未设置</span>
+		  <!-- API Token 区 -->
+          <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #fff; margin-top: 8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <label style="margin-bottom:0; color:#1e293b;">🔑 API Token 区 <span id="activeTokenNameLabel" class="zone-badge" style="margin-left:6px;">当前使用: 未设置</span></label>
+              <button type="button" id="btnAddApiToken" class="add-btn" style="margin-top:0; padding:5px 10px; font-size:12px;">➕ 添加 Token</button>
             </div>
-
-            <!-- 部署使用 / 查询使用 角色分配 -->
-            <div class="form-grid" style="margin-bottom:10px; background:#f8fafc; padding:8px; border-radius:6px; border:1px solid #e2e8f0;">
-              <div>
-                <label class="field-label" style="color:#c2410c;">🚀 部署使用</label>
-                <select id="editDeployTokenSelect"></select>
-                <div id="editTempDeployTokenWrap" class="pwd-wrap" style="display:none; margin-top:6px;">
-                  <input type="password" id="editTempDeployToken" placeholder="输入临时部署 API Token">
-                  <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-                </div>
-              </div>
-              <div>
-                <label class="field-label" style="color:#1d4ed8;">📊 查询使用</label>
-                <select id="editQueryTokenSelect"></select>
-                <div id="editTempQueryTokenWrap" class="pwd-wrap" style="display:none; margin-top:6px;">
-                  <input type="password" id="editTempQueryToken" placeholder="输入临时查询 API Token">
-                  <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-                </div>
-              </div>
-            </div>
-
-            <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-              <input type="text" id="newTokenName" placeholder="Token 名称 (如: 全权限Token)" style="flex:2; min-width:130px;">
-              <div class="pwd-wrap" style="flex:3; min-width:180px;">
-                <input type="password" id="newTokenValue" placeholder="API Token 值">
-                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-              </div>
-              <button type="button" id="btnAddApiToken" class="btn-primary btn-sm" style="background:#0ea5e9;">➕ 添加</button>
-            </div>
-            <div id="apiTokenListContainer"></div>
-          </div>
-
-          <!-- 额度项目标签设置区（默认收起） -->
-          <div class="sub-card" style="margin-bottom:0; margin-top:10px;">
-            <div class="section-header-clickable" data-collapse="secUsageAliasBody">
-              <span style="font-size:13px; font-weight:600; color:#334155;">🏷️ 额度项目标签设置区</span>
-              <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
-            </div>
-            <div id="secUsageAliasBody" style="display:none; margin-top:10px; border-top:1px dashed #e2e8f0; padding-top:10px;">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
-                <span style="font-size:12px; color:#64748b;">将今日查询到的原始项目名/ID 映射为易读别名（留空则显示真实项目名）</span>
-                <div style="display:flex; gap:6px;">
-                  <button type="button" id="btnFetchUsageAliasProjects" class="btn-primary btn-sm" style="background:#0ea5e9; padding:5px 10px; font-size:12px;">🔄 加载今日项目</button>
-                  <button type="button" id="btnAddManualUsageAlias" class="btn-primary btn-sm" style="background:#64748b; padding:5px 10px; font-size:12px;">➕ 手动添加</button>
-                </div>
-              </div>
-              <div id="usageAliasListContainer"></div>
-            </div>
+            <div id="apiTokenList"></div>
           </div>
 
           <!-- 绑定的域名区（默认收起） -->
-          <div class="sub-card" style="margin-bottom:0; margin-top:10px;">
-            <div class="section-header-clickable" data-collapse="secBoundDomainsBody">
-              <span style="font-size:13px; font-weight:600; color:#334155;">🌐 绑定的域名区</span>
-              <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
+          <div class="sub-inner-box">
+            <div class="sub-inner-header" data-sub="boundDomainsBody">
+              <span>🌐 绑定的域名区（勾选“显示”可在下方组项目域名中选用，默认收起）</span>
+              <span class="sub-arrow">▼</span>
             </div>
-            <div id="secBoundDomainsBody" style="display:none; margin-top:10px; border-top:1px dashed #e2e8f0; padding-top:10px;">
-              <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-                <input type="text" id="newCustomDomainInput" placeholder="输入主域名，例如：example.com" style="flex:1; min-width:180px;">
-                <button type="button" id="btnAddCustomDomain" class="btn-primary btn-sm" style="background:#8b5cf6;">➕ 添加域名</button>
+            <div id="boundDomainsBody" class="sub-inner-body">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:12px; color:#64748b;">可增删改、排序；勾选“显示”后在“域名设置”中可选为“使用”或“备用”。</span>
+                <button type="button" id="btnAddBoundDomain" class="add-btn" style="margin-top:0; padding:5px 10px; font-size:12px;">➕ 添加域名</button>
               </div>
-              <div id="customDomainListContainer"></div>
+              <div id="boundDomainList"></div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 2. 域名设置（默认收起） -->
-      <div class="section-box">
-        <div class="section-header-clickable" data-collapse="secDomainSettingsBody">
-          <div class="section-title">
-            <span>🔗 域名设置</span>
-            <span id="domainSettingsSummaryBadge" class="badge badge-dom">已选使用: 0 个</span>
-          </div>
-          <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
+      <!-- 2. 域名设置（原组项目域名 + CF域名合并，默认收起） -->
+      <div class="sub-collapse">
+        <div class="sub-collapse-header" data-sub="domainSettingBody">
+          <span>🌍 域名设置（组项目域名与 CF域名）</span>
+          <span class="sub-arrow">▼</span>
         </div>
-        <div id="secDomainSettingsBody" style="display:none; margin-top:12px; border-top:1px solid #e2e8f0; padding-top:12px;">
-          <div style="margin-bottom:12px;">
-            <label class="field-label">组项目域名（点击切换“使用 / 备用”，可多选；仅展示上方勾选“显示”的域名）</label>
-            <div id="groupDomainSelector" class="domain-chip-list"></div>
+        <div id="domainSettingBody" class="sub-collapse-body">
+          <div class="form-group">
+            <label style="color:#1e293b;">组项目域名（多选已勾选“显示”的域名为“使用”，未勾选为“备用”）</label>
+            <div id="groupDomainSelectorBox" class="attach-box"></div>
           </div>
-          <div>
-            <label style="display:flex; align-items:center; cursor:pointer; font-size:13px; color:#065f46; font-weight:500;">
-              <input type="checkbox" id="editCfDomain"> CF域名（Worker 部署时开启 workers.dev：Production 开启，Preview 关闭；取消则均关闭）
+          <div class="form-group" style="background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:0;">
+            <label style="display:flex; align-items:center; cursor:pointer; color:#1e293b; margin-bottom:2px;">
+              <input type="checkbox" id="editCfDomain"> CF域名
             </label>
+            <div style="font-size:11px; color:#64748b; padding-left:22px;">选取后开启 CF 提供的 workers.dev 域名（Production 开启与 Preview 关闭），否则关闭 workers.dev 域名（Production 与 Preview 都关闭）。</div>
           </div>
         </div>
       </div>
 
       <!-- 3. 默认组环境变量（默认收起） -->
-      <div class="section-box">
-        <div class="section-header-clickable" data-collapse="secGroupEnvsBody">
-          <span class="section-title">🌿 默认组环境变量 (全局生效)</span>
-          <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
+      <div class="sub-collapse">
+        <div class="sub-collapse-header" data-sub="accEnvBody">
+          <span>🧪 默认组环境变量 (ENV)</span>
+          <span class="sub-arrow">▼</span>
         </div>
-        <div id="secGroupEnvsBody" style="display:none; margin-top:12px; border-top:1px solid #e2e8f0; padding-top:12px;">
-          <div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
-            <button type="button" id="btnAddAccEnv" class="btn-primary btn-sm" style="background:#64748b; padding:5px 10px; font-size:12px;">➕ 添加环境变量</button>
-          </div>
-          <div id="accEnvList"></div>
+        <div id="accEnvBody" class="sub-collapse-body">
+          <div style="font-size:11px; color:#94a3b8; margin-bottom:8px;">会在常用部署页面自动加载</div>
+          <div id="accEnvList" style="display:flex; flex-direction:column; gap:6px;"></div>
+          <button type="button" id="btnAddAccEnv" class="add-btn" style="width:auto; margin-top:8px;">➕ 添加组变量</button>
         </div>
       </div>
 
       <!-- 4. 附加项目分组（默认收起） -->
-      <div class="section-box">
-        <div class="section-header-clickable" data-collapse="secAttachGroupsBody">
-          <span class="section-title">📁 附加项目分组 (一键部署整组)</span>
-          <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
+      <div class="sub-collapse">
+        <div class="sub-collapse-header" data-sub="attachGroupBodyWrap">
+          <span>📦 附加项目分组</span>
+          <span class="sub-arrow">▼</span>
         </div>
-        <div id="secAttachGroupsBody" style="display:none; margin-top:12px; border-top:1px solid #e2e8f0; padding-top:12px;">
-          <div id="attachGroupContainer" class="attach-list"></div>
+        <div id="attachGroupBodyWrap" class="sub-collapse-body">
+          <div style="font-size:11px; color:#94a3b8; margin-bottom:6px;">勾选分组全选组内项目，也可展开分组只勾选部分项目</div>
+          <div id="attachGroupBox" class="attach-box"></div>
         </div>
       </div>
 
       <!-- 5. 附加 Worker 项目（默认收起） -->
-      <div class="section-box">
-        <div class="section-header-clickable" data-collapse="secAttachWorkersBody">
-          <span class="section-title">🚀 附加 Worker 项目</span>
-          <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
+      <div class="sub-collapse">
+        <div class="sub-collapse-header" data-sub="attachWorkerBodyWrap">
+          <span>🚀 附加 Worker 项目</span>
+          <span class="sub-arrow">▼</span>
         </div>
-        <div id="secAttachWorkersBody" style="display:none; margin-top:12px; border-top:1px solid #e2e8f0; padding-top:12px;">
-          <div id="attachWorkerContainer" class="attach-list"></div>
+        <div id="attachWorkerBodyWrap" class="sub-collapse-body">
+          <div id="attachWorkerBox" class="attach-box"></div>
         </div>
       </div>
 
       <!-- 6. 附加 Pages 项目（默认收起） -->
-      <div class="section-box">
-        <div class="section-header-clickable" data-collapse="secAttachPagesBody">
-          <span class="section-title">📄 附加 Pages 项目</span>
-          <span class="collapse-arrow" style="font-size:12px; color:#64748b;">▼</span>
+      <div class="sub-collapse">
+        <div class="sub-collapse-header" data-sub="attachPageBodyWrap">
+          <span>📄 附加 Pages 项目</span>
+          <span class="sub-arrow">▼</span>
         </div>
-        <div id="secAttachPagesBody" style="display:none; margin-top:12px; border-top:1px solid #e2e8f0; padding-top:12px;">
-          <div id="attachPageContainer" class="attach-list"></div>
+        <div id="attachPageBodyWrap" class="sub-collapse-body">
+          <div id="attachPageBox" class="attach-box"></div>
         </div>
       </div>
 
-      <label style="display:flex; align-items:center; cursor:pointer; font-size:14px; margin-bottom:15px;">
-        <input type="checkbox" id="editShow"> 在“常用部署”界面中显示该服务器
-      </label>
+      <div class="form-group" style="margin-top:10px;"><label style="display:flex; align-items:center; cursor:pointer;"><input type="checkbox" id="editAccountShow" checked> 在常用部署页显示此服务器组</label></div>
 
-      <div style="display:flex; gap:10px;">
-        <button id="btnSaveAccount" class="btn-primary" style="flex:1; padding:12px;">💾 保存配置</button>
-        <button class="btn-danger closeModalBtn" style="flex:1; padding:12px; background:#f1f2f6; color:var(--text);">取消</button>
+      <div style="display:flex; gap:10px; margin-top:18px;">
+        <button id="btnSave" class="btn-primary" style="flex:1; padding:10px;">保存</button>
+        <button id="btnCancel" class="btn-danger" style="flex:1; padding:10px; background:#f1f5f9; color:#475569;">取消</button>
       </div>
     </div>
   </div>
 
-  <!-- 2. 项目设置（全局 Worker/Pages 模板 + 项目分组 管理弹窗） -->
-  <div id="projectManagerModal" class="modal">
-    <div class="modal-content" style="max-width: 780px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
-        <h3 style="margin:0;">📦 项目设置 (全局项目模板与分组)</h3>
-        <button type="button" class="btn-icon closeProjectManagerBtn" style="font-size:16px;">✖</button>
+  <!-- 第二区 & 第三区：全局 Worker / Pages 项目配置弹窗 -->
+  <div id="projModal" class="modal">
+    <div class="modal-content" style="max-width: 620px;">
+      <h3 id="projModalTitle" style="margin-bottom:15px; font-size:16px;">配置项目</h3>
+      <div class="form-group"><label>项目名称（Worker 脚本名 / Pages 项目名）</label><input type="text" id="pName" placeholder="例如：my-app"></div>
+
+      <div class="form-group" style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; background:#fafbfc;">
+        <label style="color:#334155; margin-bottom:5px;">KV 绑定设置 (KV) <span style="font-size:11px;color:#94a3b8;font-weight:normal;">可绑定多个 KV 变量对应不同仓库，留空保留原有绑定</span></label>
+        <div id="projKvList" style="display:flex; flex-direction:column; gap:6px;"></div>
+        <button type="button" id="btnAddProjKv" class="add-btn" style="width:auto; margin-top:8px;">➕ 添加 KV</button>
       </div>
 
-      <div class="section-box" style="border-color:#c7d2fe; background:#eef2ff;">
-        <div class="section-header">
-          <span class="section-title" style="color:#3730a3;">📁 项目分组管理</span>
-          <button type="button" id="btnNewGroupTpl" class="btn-primary btn-sm" style="background:#4f46e5;">➕ 新增分组</button>
-        </div>
-        <div id="globalGroupList"></div>
+      <div class="form-group"><label id="pUrlLabel">代码源 / ZIP 地址</label><input type="text" id="pCodeUrl" placeholder="留空使用默认源，或填写相对路径/完整URL"></div>
+
+      <div class="form-group" id="pSubdomainWrap">
+        <label id="pSubdomainLabel">项目子域名设置（可选）</label>
+        <input type="text" id="pSubdomain" placeholder="例如：abc（为空不绑定自定义域名；非空时与“使用”域名拼接为 abc.域名 绑定）">
       </div>
 
-      <div class="section-box">
-        <div class="section-header">
-          <span class="section-title">🚀 Worker 项目库</span>
-          <button type="button" id="btnNewWorkerTpl" class="btn-primary btn-sm">➕ 新增 Worker</button>
-        </div>
-        <div id="globalWorkerList"></div>
+      <div class="form-group" style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; background:#fafbfc;">
+        <label style="color:#334155; margin-bottom:5px;">项目独立环境变量 (ENV) <span style="font-size:11px;color:#94a3b8;font-weight:normal;">同名变量优先覆盖组 ENV</span></label>
+        <div id="projEnvList" style="display:flex; flex-direction:column; gap:6px;"></div>
+        <button type="button" id="btnAddProjEnv" class="add-btn" style="width:auto; margin-top:8px;">➕ 添加项目变量</button>
       </div>
 
-      <div class="section-box">
-        <div class="section-header">
-          <span class="section-title">📄 Pages 项目库</span>
-          <button type="button" id="btnNewPageTpl" class="btn-primary btn-sm">➕ 新增 Pages</button>
-        </div>
-        <div id="globalPageList"></div>
+      <div class="form-group" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <label style="display:flex; align-items:center; cursor:pointer; margin-bottom:0;"><input type="checkbox" id="pShow" checked> 在常用部署中启用显示</label>
+        <button type="button" id="btnBindProjectGroup" class="add-btn" style="background:#f3e8ff; color:#6d28d9; border:1px solid #ddd6fe; margin-top:0;">🔗 绑定分组</button>
       </div>
 
-      <div style="text-align:right; margin-top:10px;">
-        <button type="button" class="btn-primary btn-sm closeProjectManagerBtn" style="padding:10px 24px;">完成关闭</button>
+      <div style="display:flex; gap:10px; margin-top:20px;">
+        <button id="btnSaveProj" class="btn-primary" style="flex:1; padding:10px;">保存项目</button>
+        <button id="btnCancelProj" class="btn-danger" style="flex:1; padding:10px; background:#f1f5f9; color:#475569;">取消</button>
       </div>
     </div>
   </div>
 
-  <!-- 3. 新增/编辑单个全局项目弹窗 -->
-  <div id="projectItemModal" class="modal" style="z-index: 1050;">
+  <!-- 项目弹窗内的“绑定分组”弹窗 -->
+  <div id="bindGroupModal" class="modal" style="z-index: 1020;">
+    <div class="modal-content" style="max-width: 480px;">
+      <h3 style="margin-bottom:12px; font-size:16px;">🔗 绑定到项目分组</h3>
+      <div style="font-size:12px; color:#64748b; margin-bottom:10px;">勾选既有分组进行绑定，也可输入新分组名称后点击“新建并勾选”。</div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <input type="text" id="newBindGroupNameInput" placeholder="输入新分组自定义名称..." style="flex:1;">
+        <button type="button" id="btnCreateAndCheckGroup" class="btn-primary" style="padding:0 12px; font-size:12px; flex-shrink:0;">➕ 新建并勾选</button>
+      </div>
+      <div id="bindGroupChecklist" class="attach-box" style="max-height:220px;"></div>
+      <div style="display:flex; gap:10px; margin-top:16px;">
+        <button type="button" id="btnConfirmBindGroup" class="btn-primary" style="flex:1; padding:10px;">确定</button>
+        <button type="button" id="btnCancelBindGroup" class="btn-danger" style="flex:1; padding:10px; background:#f1f5f9; color:#475569;">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建/编辑项目分组弹窗 -->
+  <div id="groupEditorModal" class="modal">
     <div class="modal-content" style="max-width: 580px;">
-      <h3 id="projModalTitle" style="margin-bottom:15px;">新增项目</h3>
-      <input type="hidden" id="projModalType">
-      <input type="hidden" id="projModalId">
-      <div style="margin-bottom:10px;">
-        <label style="font-size:12px; color:var(--text-light); display:block; margin-bottom:4px;">项目名称 *</label>
-        <input type="text" id="projNameInput" placeholder="Worker 或 Pages 项目名">
+      <h3 id="groupEditorTitle" style="margin-bottom:14px; font-size:16px;">📦 新建项目分组</h3>
+      <div class="form-group">
+        <label>分组自定义名称</label>
+        <input type="text" id="grpNameInput" placeholder="例如：核心业务套件">
       </div>
-      <div style="margin-bottom:10px;">
-        <label style="font-size:12px; color:var(--text-light); display:block; margin-bottom:4px;">项目子域名设置（可选，如：app；部署时自动拼接服务器组中所有“使用”域名）</label>
-        <input type="text" id="projSubdomainInput" placeholder="例如：api 或 sub（留空则部署时不绑定自定义域名）">
+      <div class="form-group">
+        <label>🚀 绑定 Worker 项目（可多选，同一项目可同时属于多个分组）</label>
+        <div id="grpWorkerSelectBox" class="attach-box"></div>
       </div>
-
-      <div style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; margin-bottom:10px; background:#fafbfc;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-          <span style="font-size:12px; font-weight:600; color:#475569;">🗄️ KV 绑定列表 (支持多组绑定)</span>
-          <button type="button" id="btnAddProjKv" class="btn-primary btn-sm" style="background:#0ea5e9; padding:4px 10px; font-size:12px;">➕ 添加 KV</button>
-        </div>
-        <div id="projKvList"></div>
+      <div class="form-group">
+        <label>📄 绑定 Pages 项目（可多选，同一项目可同时属于多个分组）</label>
+        <div id="grpPageSelectBox" class="attach-box"></div>
       </div>
-
-      <div style="margin-bottom:10px;">
-        <label id="projUrlLabel" style="font-size:12px; color:var(--text-light); display:block; margin-bottom:4px;">代码源地址 (支持填相对路径配合缺省前缀)</label>
-        <input type="text" id="projUrlInput" placeholder="https://... 或 相对文件名 (留空使用默认)">
-      </div>
-
-      <div style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; margin-bottom:12px; background:#fafbfc;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-          <span style="font-size:12px; font-weight:600; color:#475569;">环境变量 (ENV)</span>
-          <button type="button" id="btnAddProjEnv" class="btn-primary btn-sm" style="background:#64748b; padding:4px 10px; font-size:12px;">➕ 添加变量</button>
-        </div>
-        <div id="projEnvList"></div>
-      </div>
-
-      <label style="display:flex; align-items:center; cursor:pointer; font-size:13px; margin-bottom:15px;">
-        <input type="checkbox" id="projShowInput" checked> 启用该项目 (取消勾选则不在常用部署中显示)
-      </label>
-
-      <div style="display:flex; gap:10px;">
-        <button type="button" id="btnSaveProjectItem" class="btn-primary" style="flex:1; padding:10px;">保存项目</button>
-        <button type="button" id="btnCancelProjectItem" class="btn-danger" style="flex:1; padding:10px; background:#f1f2f6; color:var(--text);">取消</button>
+      <div style="display:flex; gap:10px; margin-top:18px;">
+        <button type="button" id="btnSaveGroupEditor" class="btn-primary" style="flex:1; padding:10px;">保存分组</button>
+        <button type="button" id="btnCancelGroupEditor" class="btn-danger" style="flex:1; padding:10px; background:#f1f5f9; color:#475569;">取消</button>
       </div>
     </div>
   </div>
 
-  <!-- 4. 新增/编辑项目分组弹窗 -->
-  <div id="groupItemModal" class="modal" style="z-index: 1050;">
-    <div class="modal-content" style="max-width: 580px;">
-      <h3 id="groupModalTitle" style="margin-bottom:15px;">新增项目分组</h3>
-      <input type="hidden" id="groupModalId">
-      <div style="margin-bottom:12px;">
-        <label style="font-size:12px; color:var(--text-light); display:block; margin-bottom:4px;">分组名称 *</label>
-        <input type="text" id="groupNameInput" placeholder="例如：核心业务组 / 节点全家桶">
+  <!-- 恢复备份弹窗 -->
+  <div id="restoreModal" class="modal">
+    <div class="modal-content" style="max-width: 400px;">
+      <h3 style="margin-bottom:15px; font-size:16px;">📂 选择备份进行恢复</h3>
+      <div class="form-group">
+        <select id="backupSelect"></select>
+        <small style="color:#e74c3c; display:block; margin-top:8px;">警告：恢复将覆盖当前所有配置！</small>
       </div>
-      <div class="section-box" style="margin-bottom:10px;">
-        <div class="section-title" style="margin-bottom:8px;">🚀 选择包含的 Worker 项目</div>
-        <div id="groupSelectWorkers" class="attach-list"></div>
+      <div style="display:flex; gap:10px; margin-top:15px;">
+        <button id="btnConfirmRestore" class="btn-primary" style="background:#f59e0b; flex:1;">确认恢复</button>
+        <button id="btnCancelRestore" class="btn-danger" style="background:#f1f5f9; color:#475569; flex:1;">取消</button>
       </div>
-      <div class="section-box" style="margin-bottom:14px;">
-        <div class="section-title" style="margin-bottom:8px;">📄 选择包含的 Pages 项目</div>
-        <div id="groupSelectPages" class="attach-list"></div>
-      </div>
-      <div style="display:flex; gap:10px;">
-        <button type="button" id="btnSaveGroupItem" class="btn-primary" style="flex:1; padding:10px;">保存分组</button>
-        <button type="button" id="btnCancelGroupItem" class="btn-danger" style="flex:1; padding:10px; background:#f1f2f6; color:var(--text);">取消</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 5. 备份与数据恢复弹窗 -->
-  <div id="backupModal" class="modal">
-    <div class="modal-content" style="max-width: 520px;">
-      <h3 style="margin-bottom:15px;">💾 备份与数据管理</h3>
-      <div style="display:flex; gap:10px; margin-bottom:20px;">
-        <button id="btnCreateCloudBackup" class="btn-primary" style="flex:1; padding:10px; font-size:13px;">☁️ 生成 KV 备份</button>
-        <button id="btnExportJson" class="btn-primary" style="flex:1; padding:10px; font-size:13px; background:#10b981;">📤 导出 JSON 文件</button>
-      </div>
-      <div style="margin-bottom: 20px;">
-        <h4 style="font-size:14px; margin-bottom:10px; color:var(--text-light);">云端 KV 备份历史：</h4>
-        <div id="cloudBackupsList" style="max-height:180px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; padding:10px;">加载中...</div>
-      </div>
-      <div style="margin-bottom: 20px; border-top: 1px solid var(--border); padding-top: 15px;">
-        <h4 style="font-size:14px; margin-bottom:10px; color:var(--text-light);">从本地文件恢复数据：</h4>
-        <div style="display:flex; gap:10px; align-items:center;">
-          <input type="file" id="importFileInput" accept=".json" style="flex:1; font-size:12px;">
-          <button id="btnImportJson" class="btn-primary" style="padding:8px 16px; font-size:13px; background:#f59e0b;">📥 导入恢复</button>
-        </div>
-      </div>
-      <button class="btn-danger closeBackupBtn" style="width:100%; padding:10px; background:#f1f2f6; color:var(--text);">关闭</button>
     </div>
   </div>
 
   <script>
     ${GLOBAL_SCRIPT}
-    (function () {
-      let accounts = [];
-      let workerProjects = [];
-      let pageProjects = [];
-      let projectGroups = [];
-      let prefixes = [];
-      let defaultPrefix = '';
+    const ICONS = ${JSON.stringify(ICONS)};
+    const EYE_CLOSED = ${JSON.stringify(EYE_CLOSED_SVG)};
+    let accounts = [];
+    let workerProjects = [];
+    let pageProjects = [];
+    let projectGroups = [];
+    let quotaProjectLabels = [];
+    let sysDefaultPrefix = "";
+    let prefixList = [];
+    let draftPrefixes = [];
+    let editingIdentifier = null;
+    let editingProjType = 'worker';
+    let editingProjId = null;
+    let editingGroupId = null;
+    let pendingGroupIdsForCurrentProj = null;
 
-      let currentEditTokens = [];
-      let currentEditDomains = [];
-      let currentDeployTokenId = '';
-      let currentTempDeployToken = '';
-      let currentQueryTokenId = '';
-      let currentTempQueryToken = '';
-      let currentUsageAliases = [];
+    // 弹窗内编辑中的 Token 与 绑定域名 草稿
+    let draftTokens = [];
+    let draftBoundDomains = [];
+    let draftSelectedDomains = [];
 
-      const icons = ${JSON.stringify(ICONS)};
+    const collapseState = {
+      zone1Body: false,
+      zone2Body: false,
+      zone3Body: false,
+      zoneGroupBody: false,
+      zoneQuotaAliasBody: false,
+      zonePrefixBody: false,
+      hiddenWorker: false,
+      hiddenPage: false,
+      pgrpExpanded: {}
+    };
 
-      function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text == null ? '' : String(text);
-        return div.innerHTML;
-      }
-
-      document.querySelectorAll('.section-header-clickable').forEach(header => {
-        header.addEventListener('click', function () {
-          const targetId = this.dataset.collapse;
-          const body = document.getElementById(targetId);
-          if (!body) return;
-          const isHidden = body.style.display === 'none';
-          body.style.display = isHidden ? 'block' : 'none';
-          const arrow = this.querySelector('.collapse-arrow');
-          if (arrow) arrow.textContent = isHidden ? '▲' : '▼';
-        });
+    function resetModalCollapsesToDefaultCollapsed() {
+      document.querySelectorAll('#editModal .sub-collapse-body, #editModal .sub-inner-body').forEach(el => {
+        el.classList.remove('active');
       });
-
-      function collapseAllEditSections() {
-        ['secAccountInfoBody', 'secUsageAliasBody', 'secBoundDomainsBody', 'secDomainSettingsBody', 'secGroupEnvsBody', 'secAttachGroupsBody', 'secAttachWorkersBody', 'secAttachPagesBody'].forEach(id => {
-          const el = document.getElementById(id);
-          if (el) el.style.display = 'none';
-        });
-        document.querySelectorAll('#editModal .collapse-arrow').forEach(a => a.textContent = '▼');
-      }
-
-      function normalizePrefixClient(p) {
-        const s = String(p || '').trim();
-        if (!s) return '';
-        return s.endsWith('/') ? s : (s + '/');
-      }
-
-      function renderPrefixes() {
-        const container = document.getElementById('prefixListContainer');
-        if (!prefixes || prefixes.length === 0) {
-          container.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:4px 0;">暂无缺省前缀，可在上方输入并添加。</div>';
-          return;
-        }
-        container.innerHTML = prefixes.map((p, idx) => {
-          const isChecked = p === defaultPrefix;
-          return \`
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; background:#fff; border:1px solid \${isChecked ? 'var(--primary)' : '#e2e8f0'}; padding:7px 10px; border-radius:6px;">
-              <label style="display:flex; align-items:center; gap:6px; cursor:pointer; flex:1; font-size:12px; color:#334155; word-break:break-all; margin:0;">
-                <input type="radio" name="activePrefixRadio" class="prefix-radio" data-idx="\${idx}" \${isChecked ? 'checked' : ''}>
-                <span>\${escapeHtml(p)}</span>
-                \${isChecked ? '<span class="badge badge-w" style="margin-left:4px;">当前启用</span>' : ''}
-              </label>
-              <button type="button" class="btn-icon del-prefix-btn" data-idx="\${idx}" style="color:#ef4444; padding:2px 6px;" title="删除该前缀">\${icons.del}</button>
-            </div>
-          \`;
-        }).join('');
-
-        container.querySelectorAll('.prefix-radio').forEach(radio => {
-          radio.addEventListener('change', async function () {
-            const idx = parseInt(this.dataset.idx);
-            defaultPrefix = prefixes[idx] || '';
-            await persistPrefixes();
-            renderPrefixes();
-          });
-        });
-
-        container.querySelectorAll('.del-prefix-btn').forEach(btn => {
-          btn.addEventListener('click', async function () {
-            const idx = parseInt(this.dataset.idx);
-            const removed = prefixes[idx];
-            prefixes.splice(idx, 1);
-            if (defaultPrefix === removed) {
-              defaultPrefix = prefixes[0] || '';
-            }
-            await persistPrefixes();
-            renderPrefixes();
-          });
-        });
-      }
-
-      async function persistPrefixes() {
-        const res = await fetch('/api/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ defaultPrefix, prefixes })
-        });
-        const data = await res.json();
-        if (data.success) {
-          defaultPrefix = data.defaultPrefix || '';
-          prefixes = data.prefixes || [];
-          const tip = document.getElementById('prefixSavedTip');
-          tip.style.display = 'inline';
-          setTimeout(() => { tip.style.display = 'none'; }, 1800);
-        }
-      }
-
-      document.getElementById('btnAddPrefix').addEventListener('click', async () => {
-        const input = document.getElementById('newPrefixInput');
-        const val = normalizePrefixClient(input.value);
-        if (!val) return alert('请输入有效的前缀地址');
-        if (!prefixes.includes(val)) {
-          prefixes.push(val);
-        }
-        if (!defaultPrefix) {
-          defaultPrefix = val;
-        }
-        input.value = '';
-        await persistPrefixes();
-        renderPrefixes();
+      document.querySelectorAll('#editModal .sub-collapse-header .sub-arrow, #editModal .sub-inner-header .sub-arrow').forEach(ar => {
+        ar.textContent = '▼';
       });
+    }
 
-      // ==================== Token 角色分配与列表渲染 ====================
-      function syncTokenRoleSelects() {
-        const deploySel = document.getElementById('editDeployTokenSelect');
-        const querySel = document.getElementById('editQueryTokenSelect');
-        const deployWrap = document.getElementById('editTempDeployTokenWrap');
-        const queryWrap = document.getElementById('editTempQueryTokenWrap');
+    document.querySelectorAll('#editModal .sub-collapse-header').forEach(h => {
+      h.addEventListener('click', function () {
+        const body = document.getElementById(this.dataset.sub);
+        if (!body) return;
+        const next = !body.classList.contains('active');
+        body.classList.toggle('active', next);
+        const ar = this.querySelector('.sub-arrow');
+        if (ar) ar.textContent = next ? '▲' : '▼';
+      });
+    });
 
-        if (!currentDeployTokenId) {
-          const act = currentEditTokens.find(t => t.active) || currentEditTokens[0];
-          currentDeployTokenId = act ? act.id : '__other__';
-        }
-        if (!currentQueryTokenId) {
-          const act = currentEditTokens.find(t => t.active) || currentEditTokens[0];
-          currentQueryTokenId = act ? act.id : '__other__';
-        }
+    document.querySelectorAll('#editModal .sub-inner-header').forEach(h => {
+      h.addEventListener('click', function () {
+        const body = document.getElementById(this.dataset.sub);
+        if (!body) return;
+        const next = !body.classList.contains('active');
+        body.classList.toggle('active', next);
+        const ar = this.querySelector('.sub-arrow');
+        if (ar) ar.textContent = next ? '▲' : '▼';
+      });
+    });
 
-        const buildOpts = (selectedId) => {
-          let opts = currentEditTokens.map((t, i) => {
-            const label = (t.name || ('Token ' + (i + 1))) + (t.active ? ' (默认)' : '');
-            return \`<option value="\${escapeHtml(t.id)}" \${t.id === selectedId ? 'selected' : ''}>\${escapeHtml(label)}</option>\`;
-          }).join('');
-          opts += \`<option value="__other__" \${selectedId === '__other__' ? 'selected' : ''}>其它（临时输入Token）</option>\`;
-          return opts;
-        };
+    function ensureTrailingSlash(val) {
+      const s = String(val || '').trim();
+      if (!s) return '';
+      return s.endsWith('/') ? s : s + '/';
+    }
 
-        deploySel.innerHTML = buildOpts(currentDeployTokenId);
-        querySel.innerHTML = buildOpts(currentQueryTokenId);
-
-        deployWrap.style.display = currentDeployTokenId === '__other__' ? 'flex' : 'none';
-        queryWrap.style.display = currentQueryTokenId === '__other__' ? 'flex' : 'none';
+    function setZoneExpanded(zoneId, expanded) {
+      const body = document.getElementById(zoneId);
+      const header = document.querySelector('.zone-header[data-zone="' + zoneId + '"]');
+      if (!body || !header) return;
+      collapseState[zoneId] = expanded;
+      if (expanded) {
+        body.classList.add('active');
+        header.querySelector('.zone-arrow').textContent = '▲';
+      } else {
+        body.classList.remove('active');
+        header.querySelector('.zone-arrow').textContent = '▼';
       }
+    }
 
-      document.getElementById('editDeployTokenSelect').addEventListener('change', function () {
-        currentDeployTokenId = this.value;
-        syncTokenRoleSelects();
-        renderApiTokenList();
+    document.querySelectorAll('.zone-header').forEach(header => {
+      header.addEventListener('click', function (e) {
+        if (e.target.closest('button')) return;
+        const zoneId = this.dataset.zone;
+        setZoneExpanded(zoneId, !collapseState[zoneId]);
       });
+    });
 
-      document.getElementById('editQueryTokenSelect').addEventListener('change', function () {
-        currentQueryTokenId = this.value;
-        syncTokenRoleSelects();
-        renderApiTokenList();
+    function renderPrefixDropdown() {
+      const sel = document.getElementById('sysDefaultPrefixSelect');
+      const badge = document.getElementById('prefixCountBadge');
+      if (badge) badge.textContent = prefixList.length + ' 个';
+      if (!sel) return;
+      sel.innerHTML = '<option value="">（无缺省前缀）</option>';
+      prefixList.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p;
+        opt.textContent = p;
+        if (p === sysDefaultPrefix) opt.selected = true;
+        sel.appendChild(opt);
       });
+    }
 
-      document.getElementById('editTempDeployToken').addEventListener('input', function () {
-        currentTempDeployToken = this.value;
-        renderApiTokenList();
-      });
-
-      document.getElementById('editTempQueryToken').addEventListener('input', function () {
-        currentTempQueryToken = this.value;
-        renderApiTokenList();
-      });
-
-      function updateActiveTokenLabels() {
-        const activeTok = currentEditTokens.find(t => t.active) || currentEditTokens[0];
-        const deployName = currentDeployTokenId === '__other__'
-          ? '其它(临时)'
-          : (currentEditTokens.find(t => t.id === currentDeployTokenId)?.name || activeTok?.name || '未设置');
-        const queryName = currentQueryTokenId === '__other__'
-          ? '其它(临时)'
-          : (currentEditTokens.find(t => t.id === currentQueryTokenId)?.name || activeTok?.name || '未设置');
-
-        const labelText = \`部署: \${deployName} | 查询: \${queryName}\`;
-        const b1 = document.getElementById('activeTokenBadge');
-        const b2 = document.getElementById('tokenSectionActiveHint');
-        if (b1) b1.textContent = labelText;
-        if (b2) b2.textContent = labelText;
-      }
-
-      function renderApiTokenList() {
-        const container = document.getElementById('apiTokenListContainer');
-        syncTokenRoleSelects();
-        updateActiveTokenLabels();
-        if (currentEditTokens.length === 0) {
-          container.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:4px 0;">暂无 API Token，请在上方添加。</div>';
-          return;
-        }
-        container.innerHTML = currentEditTokens.map((t, idx) => {
-          const isDeploy = currentDeployTokenId === t.id;
-          const isQuery = currentQueryTokenId === t.id;
-          let roleTags = '';
-          if (isDeploy) roleTags += '<span class="tag-role tag-role-deploy">[部署]</span>';
-          if (isQuery) roleTags += '<span class="tag-role tag-role-query">[查询]</span>';
-          if (!isDeploy && !isQuery) roleTags += '<span class="tag-role tag-role-backup">[备用]</span>';
-
-          return \`
-            <div class="token-row-card" style="border-color:\${t.active ? 'var(--primary)' : '#e2e8f0'};">
-              <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;" title="设为默认启用 Token">
-                <input type="radio" name="activeApiTokenRadio" class="tok-active-radio" data-idx="\${idx}" \${t.active ? 'checked' : ''}>
-                \${roleTags}
-              </div>
-              <input type="text" class="tok-name-inp" data-idx="\${idx}" value="\${escapeHtml(t.name)}" placeholder="Token 名称" style="flex:2; min-width:100px; padding:7px 10px;">
-              <div class="pwd-wrap" style="flex:3; min-width:150px;">
-                <input type="password" class="tok-val-inp" data-idx="\${idx}" value="\${escapeHtml(t.value)}" placeholder="Token 值" style="padding:7px 32px 7px 10px;">
-                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-              </div>
-              <div style="display:flex; gap:2px; align-items:center;">
-                <button type="button" class="btn-icon tok-up-btn" data-idx="\${idx}" \${idx === 0 ? 'disabled' : ''} title="上移">\${icons.up}</button>
-                <button type="button" class="btn-icon tok-down-btn" data-idx="\${idx}" \${idx === currentEditTokens.length - 1 ? 'disabled' : ''} title="下移">\${icons.down}</button>
-                <button type="button" class="btn-icon tok-del-btn" data-idx="\${idx}" style="color:#ef4444;" title="删除">\${icons.del}</button>
-              </div>
-            </div>
-          \`;
-        }).join('');
-
-        container.querySelectorAll('.tok-active-radio').forEach(r => {
-          r.addEventListener('change', function () {
-            const idx = parseInt(this.dataset.idx);
-            currentEditTokens.forEach((item, i) => { item.active = (i === idx); });
-            renderApiTokenList();
-          });
-        });
-        container.querySelectorAll('.tok-name-inp').forEach(inp => {
-          inp.addEventListener('input', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (currentEditTokens[idx]) currentEditTokens[idx].name = this.value;
-            syncTokenRoleSelects();
-            updateActiveTokenLabels();
-          });
-        });
-        container.querySelectorAll('.tok-val-inp').forEach(inp => {
-          inp.addEventListener('input', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (currentEditTokens[idx]) currentEditTokens[idx].value = this.value;
-          });
-        });
-        container.querySelectorAll('.tok-up-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (idx > 0) {
-              [currentEditTokens[idx - 1], currentEditTokens[idx]] = [currentEditTokens[idx], currentEditTokens[idx - 1]];
-              renderApiTokenList();
-            }
-          });
-        });
-        container.querySelectorAll('.tok-down-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (idx < currentEditTokens.length - 1) {
-              [currentEditTokens[idx], currentEditTokens[idx + 1]] = [currentEditTokens[idx + 1], currentEditTokens[idx]];
-              renderApiTokenList();
-            }
-          });
-        });
-        container.querySelectorAll('.tok-del-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            const removed = currentEditTokens[idx];
-            const wasActive = removed?.active;
-            currentEditTokens.splice(idx, 1);
-            if (wasActive && currentEditTokens.length > 0) currentEditTokens[0].active = true;
-            if (removed && currentDeployTokenId === removed.id) {
-              currentDeployTokenId = currentEditTokens[0]?.id || '__other__';
-            }
-            if (removed && currentQueryTokenId === removed.id) {
-              currentQueryTokenId = currentEditTokens[0]?.id || '__other__';
-            }
-            renderApiTokenList();
-          });
-        });
-      }
-
-      document.getElementById('btnAddApiToken').addEventListener('click', () => {
-        const nameInp = document.getElementById('newTokenName');
-        const valInp = document.getElementById('newTokenValue');
-        const name = nameInp.value.trim() || \`Token \${currentEditTokens.length + 1}\`;
-        const value = valInp.value.trim();
-        if (!value) return alert('请输入 API Token 值');
-        const isFirst = currentEditTokens.length === 0;
-        const newId = 'tok_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
-        currentEditTokens.push({
-          id: newId,
-          name,
-          value,
-          active: isFirst
-        });
-        if (isFirst) {
-          if (!currentDeployTokenId || currentDeployTokenId === '__other__') currentDeployTokenId = newId;
-          if (!currentQueryTokenId || currentQueryTokenId === '__other__') currentQueryTokenId = newId;
-        }
-        nameInp.value = '';
-        valInp.value = '';
-        renderApiTokenList();
-      });
-
-      // ==================== 额度项目标签设置区 ====================
-      function renderUsageAliasList() {
-        const container = document.getElementById('usageAliasListContainer');
-        if (!currentUsageAliases || currentUsageAliases.length === 0) {
-          container.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:4px 0;">暂无项目标签映射，点击“加载今日项目”自动拉取或手动添加。</div>';
-          return;
-        }
-        container.innerHTML = currentUsageAliases.map((row, idx) => \`
-          <div class="alias-row">
-            <span class="badge \${row.type === 'Pages' ? 'badge-p' : (row.type === 'Worker' ? 'badge-w' : 'badge-desc')}">\${escapeHtml(row.type || '项目')}</span>
-            <input type="text" class="alias-raw-inp" data-idx="\${idx}" value="\${escapeHtml(row.rawName)}" placeholder="原始项目名/ID" style="flex:3; min-width:140px; padding:6px 10px;">
-            <span style="color:#94a3b8;">→</span>
-            <input type="text" class="alias-label-inp" data-idx="\${idx}" value="\${escapeHtml(row.alias)}" placeholder="自定义显示名称 (留空则用真实名)" style="flex:3; min-width:140px; padding:6px 10px;">
-            <button type="button" class="btn-icon alias-del-btn" data-idx="\${idx}" style="color:#ef4444;" title="删除">\${icons.del}</button>
-          </div>
-        \`).join('');
-
-        container.querySelectorAll('.alias-raw-inp').forEach(inp => {
-          inp.addEventListener('input', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (currentUsageAliases[idx]) currentUsageAliases[idx].rawName = this.value;
-          });
-        });
-        container.querySelectorAll('.alias-label-inp').forEach(inp => {
-          inp.addEventListener('input', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (currentUsageAliases[idx]) currentUsageAliases[idx].alias = this.value;
-          });
-        });
-        container.querySelectorAll('.alias-del-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            currentUsageAliases.splice(idx, 1);
-            renderUsageAliasList();
-          });
-        });
-      }
-
-      document.getElementById('btnAddManualUsageAlias').addEventListener('click', () => {
-        currentUsageAliases.push({ type: '自定义', rawName: '', alias: '' });
-        renderUsageAliasList();
-      });
-
-      document.getElementById('btnFetchUsageAliasProjects').addEventListener('click', async function () {
-        const identifier = document.getElementById('editOriginalIdentifier').value.trim() || document.getElementById('editIdentifier').value.trim();
-        if (!identifier) return alert('请先填写并保存组标识名称后再加载今日项目');
-        const oldText = this.textContent;
-        this.textContent = '⏳ 加载中...';
-        this.disabled = true;
-        try {
-          const res = await fetch('/api/usage?identifier=' + encodeURIComponent(identifier) + '&raw=1');
-          const data = await res.json();
-          const item = data.items && data.items[0];
-          if (!item || !item.usage) {
-            alert('未获取到今日项目，请确认已保存 Account ID 和查询使用的 API Token');
-            return;
-          }
-          const existingMap = new Map(currentUsageAliases.map(r => [r.rawName, r]));
-          (item.usage.workersDetails || []).forEach(w => {
-            if (w.rawName && !existingMap.has(w.rawName)) {
-              existingMap.set(w.rawName, { type: 'Worker', rawName: w.rawName, alias: '' });
-            }
-          });
-          (item.usage.pagesDetails || []).forEach(p => {
-            if (p.rawName && !existingMap.has(p.rawName)) {
-              existingMap.set(p.rawName, { type: 'Pages', rawName: p.rawName, alias: '' });
-            }
-          });
-          currentUsageAliases = Array.from(existingMap.values());
-          renderUsageAliasList();
-        } catch (e) {
-          alert('加载失败: ' + e.message);
-        } finally {
-          this.textContent = oldText;
-          this.disabled = false;
-        }
-      });
-
-      // ==================== 绑定的域名区 & 组项目域名多选 ====================
-      function renderCustomDomainLists() {
-        const listContainer = document.getElementById('customDomainListContainer');
-        const groupSelector = document.getElementById('groupDomainSelector');
-        const usedCount = currentEditDomains.filter(d => d.show).length;
-        const summaryBadge = document.getElementById('domainSettingsSummaryBadge');
-        if (summaryBadge) summaryBadge.textContent = \`已选使用: \${usedCount} 个\`;
-
-        if (currentEditDomains.length === 0) {
-          listContainer.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:4px 0;">暂无绑定域名，请在上方输入主域名添加。</div>';
-          groupSelector.innerHTML = '<div style="font-size:12px; color:#94a3b8;">请先在“账户信息 -> 绑定的域名区”中添加域名</div>';
-          return;
-        }
-
-        listContainer.innerHTML = currentEditDomains.map((d, idx) => \`
-          <div class="token-row-card">
-            <label style="display:flex; align-items:center; gap:4px; cursor:pointer; font-size:12px; color:#334155; margin:0; flex-shrink:0;">
-              <input type="checkbox" class="dom-show-chk" data-idx="\${idx}" \${d.show ? 'checked' : ''}> 显示
-            </label>
-            <input type="text" class="dom-val-inp" data-idx="\${idx}" value="\${escapeHtml(d.domain)}" placeholder="example.com" style="flex:1; min-width:150px; padding:7px 10px;">
-            <div style="display:flex; gap:2px; align-items:center;">
-              <button type="button" class="btn-icon dom-up-btn" data-idx="\${idx}" \${idx === 0 ? 'disabled' : ''} title="上移">\${icons.up}</button>
-              <button type="button" class="btn-icon dom-down-btn" data-idx="\${idx}" \${idx === currentEditDomains.length - 1 ? 'disabled' : ''} title="下移">\${icons.down}</button>
-              <button type="button" class="btn-icon dom-del-btn" data-idx="\${idx}" style="color:#ef4444;" title="删除">\${icons.del}</button>
-            </div>
-          </div>
-        \`).join('');
-
-        groupSelector.innerHTML = currentEditDomains.map((d, idx) => {
-          const isUsed = d.show === true;
-          return \`
-            <div class="domain-chip \${isUsed ? 'used' : ''}" data-idx="\${idx}" title="点击切换 使用 / 备用">
-              <span>\${isUsed ? '✅ [使用]' : '⏸️ [备用]'}</span>
-              <span>\${escapeHtml(d.domain)}</span>
-            </div>
-          \`;
-        }).join('');
-
-        listContainer.querySelectorAll('.dom-show-chk').forEach(chk => {
-          chk.addEventListener('change', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (currentEditDomains[idx]) currentEditDomains[idx].show = this.checked;
-            renderCustomDomainLists();
-          });
-        });
-        listContainer.querySelectorAll('.dom-val-inp').forEach(inp => {
-          inp.addEventListener('input', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (currentEditDomains[idx]) {
-              currentEditDomains[idx].domain = this.value.trim().replace(/^https?:\\/\\//i, '').replace(/\\/.*$/, '').toLowerCase();
-            }
-          });
-          inp.addEventListener('blur', () => renderCustomDomainLists());
-        });
-        listContainer.querySelectorAll('.dom-up-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (idx > 0) {
-              [currentEditDomains[idx - 1], currentEditDomains[idx]] = [currentEditDomains[idx], currentEditDomains[idx - 1]];
-              renderCustomDomainLists();
-            }
-          });
-        });
-        listContainer.querySelectorAll('.dom-down-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (idx < currentEditDomains.length - 1) {
-              [currentEditDomains[idx], currentEditDomains[idx + 1]] = [currentEditDomains[idx + 1], currentEditDomains[idx]];
-              renderCustomDomainLists();
-            }
-          });
-        });
-        listContainer.querySelectorAll('.dom-del-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            currentEditDomains.splice(idx, 1);
-            renderCustomDomainLists();
-          });
-        });
-
-        groupSelector.querySelectorAll('.domain-chip').forEach(chip => {
-          chip.addEventListener('click', function () {
-            const idx = parseInt(this.dataset.idx);
-            if (currentEditDomains[idx]) {
-              currentEditDomains[idx].show = !currentEditDomains[idx].show;
-              renderCustomDomainLists();
-            }
-          });
-        });
-      }
-
-      document.getElementById('btnAddCustomDomain').addEventListener('click', () => {
-        const inp = document.getElementById('newCustomDomainInput');
-        const clean = inp.value.trim().replace(/^https?:\\/\\//i, '').replace(/\\/.*$/, '').toLowerCase();
-        if (!clean) return alert('请输入有效的主域名');
-        if (currentEditDomains.some(d => d.domain === clean)) return alert('该域名已存在');
-        currentEditDomains.push({
-          id: 'dom_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-          domain: clean,
-          show: true
-        });
-        inp.value = '';
-        renderCustomDomainLists();
-      });
-
-      function addEnvItem(containerId, item = {}) {
-        const div = document.createElement('div');
-        div.style.cssText = 'display:flex; gap:6px; margin-bottom:6px; align-items:center; flex-wrap:wrap;';
-        div.innerHTML = \`
-          <input type="text" class="env-name" placeholder="变量名" value="\${escapeHtml(item.name || '')}" style="flex:2; min-width:100px;">
-          <input type="text" class="env-value" placeholder="变量值" value="\${escapeHtml(item.value || '')}" style="flex:3; min-width:120px;">
-          <select class="env-action" style="flex:1; min-width:95px; padding:10px 4px;">
-            <option value="keep" \${item.action !== 'replace' ? 'selected' : ''}>保留原值</option>
-            <option value="replace" \${item.action === 'replace' ? 'selected' : ''}>使用新值</option>
-          </select>
-          <button type="button" class="btn-icon r-btn" style="color:#ef4444" title="删除">\${icons.del}</button>
-        \`;
-        div.querySelector('.r-btn').addEventListener('click', () => div.remove());
-        document.getElementById(containerId).appendChild(div);
-      }
-
-      function addProjKvItem(item = {}) {
-        const div = document.createElement('div');
-        div.style.cssText = 'display:flex; gap:6px; margin-bottom:6px; align-items:center; flex-wrap:wrap;';
-        div.innerHTML = \`
-          <input type="text" class="pkv-binding" placeholder="KV变量(如KV)" value="\${escapeHtml(item.binding || '')}" style="flex:2; min-width:100px;">
-          <input type="text" class="pkv-name" placeholder="KV仓库名" value="\${escapeHtml(item.name || '')}" style="flex:3; min-width:120px;">
-          <select class="pkv-action" style="flex:1; min-width:85px; padding:10px 4px;">
-            <option value="keep" \${item.action !== 'clear' ? 'selected' : ''}>保留</option>
-            <option value="clear" \${item.action === 'clear' ? 'selected' : ''}>清空</option>
-          </select>
-          <button type="button" class="btn-icon r-kv-btn" style="color:#ef4444" title="删除">\${icons.del}</button>
-        \`;
-        div.querySelector('.r-kv-btn').addEventListener('click', () => div.remove());
-        document.getElementById('projKvList').appendChild(div);
-      }
-
-      document.getElementById('btnAddAccEnv').addEventListener('click', () => addEnvItem('accEnvList'));
-      document.getElementById('btnAddProjEnv').addEventListener('click', () => addEnvItem('projEnvList'));
-      document.getElementById('btnAddProjKv').addEventListener('click', () => addProjKvItem());
-
-      async function loadData() {
-        const res = await fetch('/api/accounts');
-        const data = await res.json();
+    async function loadAccounts() {
+      const res = await fetch('/api/accounts');
+      const data = await res.json();
+      if (data.success) {
         accounts = data.accounts || [];
         workerProjects = data.workerProjects || [];
         pageProjects = data.pageProjects || [];
-        projectGroups = data.projectGroups || [];
-        prefixes = data.prefixes || [];
-        defaultPrefix = data.defaultPrefix || '';
-        renderPrefixes();
-        renderAccounts();
-      }
-
-      function getAccountDomainsSummary(acc) {
-        if (Array.isArray(acc.customDomains) && acc.customDomains.length > 0) {
-          return acc.customDomains.filter(d => d && d.show).map(d => d.domain).join(', ');
+        projectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
+        quotaProjectLabels = Array.isArray(data.quotaProjectLabels) ? data.quotaProjectLabels : [];
+        prefixList = Array.isArray(data.prefixes) ? data.prefixes.map(ensureTrailingSlash).filter(Boolean) : [];
+        sysDefaultPrefix = ensureTrailingSlash(data.defaultPrefix || "");
+        if (sysDefaultPrefix && !prefixList.includes(sysDefaultPrefix)) {
+          prefixList.unshift(sysDefaultPrefix);
         }
-        return acc.domain || '';
+        renderPrefixDropdown();
+        renderAll();
       }
+    }
 
-      function renderAccounts() {
-        const container = document.getElementById('accountsContainer');
-        if (accounts.length === 0) {
-          container.innerHTML = '<p style="text-align:center;color:var(--text-light);padding:20px;">暂无配置记录</p>';
-          return;
-        }
-        container.innerHTML = accounts.map((a, idx) => {
-          const wCount = (a.attachedWorkers || []).length;
-          const pCount = (a.attachedPages || []).length;
-          const gCount = (a.attachedGroups || []).length;
-          const cfBadge = a.cfDomain ? '<span class="badge badge-cf">CF域名:开</span>' : '';
-          const domStr = getAccountDomainsSummary(a);
-          const domBadge = domStr ? \`<span class="badge badge-dom">使用域: \${escapeHtml(domStr)}</span>\` : '';
-          const descBadge = a.description ? \`<span class="badge badge-desc">\${escapeHtml(a.description)}</span>\` : '';
-          const activeTokName = Array.isArray(a.apiTokens) ? (a.apiTokens.find(t => t.active)?.name || a.apiTokens[0]?.name || '') : '';
-          const tokBadge = activeTokName ? \`<span class="badge badge-tok">Token: \${escapeHtml(activeTokName)}</span>\` : '';
-          return \`
-            <div class="acc-item">
-              <div class="acc-info">
-                <strong>\${escapeHtml(a.identifier)}</strong>
-                \${descBadge}
-                \${a.show === false ? '<span class="badge" style="background:#f1f2f6;color:#7f8c8d;">已隐藏</span>' : '<span class="badge" style="background:#e8f8f5;color:#10b981;">显示中</span>'}
-                \${cfBadge}
-                \${domBadge}
-                \${tokBadge}
-                <span class="badge badge-g">分组:\${gCount}</span>
-                <span class="badge badge-w">Worker:\${wCount}</span>
-                <span class="badge badge-p">Pages:\${pCount}</span>
-              </div>
-              <div class="acc-actions">
-                <button class="btn-icon up-btn" data-idx="\${idx}" \${idx === 0 ? 'disabled' : ''} title="上移">\${icons.up}</button>
-                <button class="btn-icon down-btn" data-idx="\${idx}" \${idx === accounts.length - 1 ? 'disabled' : ''} title="下移">\${icons.down}</button>
-                <button class="btn-icon edit-btn" data-idx="\${idx}" title="编辑">\${icons.edit}</button>
-                <button class="btn-icon del-btn" data-idx="\${idx}" style="color:#ef4444;" title="删除">\${icons.del}</button>
-              </div>
-            </div>
-          \`;
-        }).join('');
+    async function saveAccountsOrder() {
+      await fetch('/api/accounts/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accounts }) });
+      renderAccounts();
+    }
 
-        container.querySelectorAll('.up-btn').forEach(btn => btn.addEventListener('click', () => moveAccount(parseInt(btn.dataset.idx), -1)));
-        container.querySelectorAll('.down-btn').forEach(btn => btn.addEventListener('click', () => moveAccount(parseInt(btn.dataset.idx), 1)));
-        container.querySelectorAll('.edit-btn').forEach(btn => btn.addEventListener('click', () => openEditModal(parseInt(btn.dataset.idx))));
-        container.querySelectorAll('.del-btn').forEach(btn => btn.addEventListener('click', () => deleteAccount(accounts[parseInt(btn.dataset.idx)].identifier)));
-      }
+    async function saveGlobalProjectsToServer() {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workerProjects, pageProjects, projectGroups, quotaProjectLabels })
+      });
+      return await res.json();
+    }
 
-      async function moveAccount(idx, dir) {
-        const target = idx + dir;
-        if (target < 0 || target >= accounts.length) return;
-        [accounts[idx], accounts[target]] = [accounts[target], accounts[idx]];
-        renderAccounts();
-        await fetch('/api/accounts/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accounts }) });
-      }
+    function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
+    function moveArrItem(arr, idx, dir) { const t = idx + dir; if (t < 0 || t >= arr.length) return false; [arr[idx], arr[t]] = [arr[t], arr[idx]]; return true; }
 
-      function renderAttachCheckboxes(acc) {
-        const attG = new Set(acc?.attachedGroups || []);
-        const attW = new Set(acc?.attachedWorkers || []);
-        const attP = new Set(acc?.attachedPages || []);
-
-        const gContainer = document.getElementById('attachGroupContainer');
-        if (projectGroups.length === 0) {
-          gContainer.innerHTML = '<div style="font-size:12px;color:var(--text-light);grid-column:1/-1;">暂无项目分组，请先前往【项目设置】创建分组。</div>';
-        } else {
-          gContainer.innerHTML = projectGroups.map(g => {
-            const total = (g.workerIds || []).length + (g.pageIds || []).length;
-            return \`
-              <label class="attach-checkbox-card">
-                <input type="checkbox" class="att-g-chk" value="\${escapeHtml(g.id)}" \${attG.has(g.id) ? 'checked' : ''}>
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="\${escapeHtml(g.name)}">📁 \${escapeHtml(g.name)} (\${total}项)</span>
-              </label>
-            \`;
-          }).join('');
-        }
-
-        const wContainer = document.getElementById('attachWorkerContainer');
-        if (workerProjects.length === 0) {
-          wContainer.innerHTML = '<div style="font-size:12px;color:var(--text-light);grid-column:1/-1;">暂无全局 Worker 项目，请先前往【项目设置】添加。</div>';
-        } else {
-          wContainer.innerHTML = workerProjects.map(w => \`
-            <label class="attach-checkbox-card">
-              <input type="checkbox" class="att-w-chk" value="\${escapeHtml(w.id)}" \${attW.has(w.id) ? 'checked' : ''}>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="\${escapeHtml(w.name)}">\${escapeHtml(w.name)} \${w.show === false ? '(停用)' : ''}</span>
-            </label>
-          \`).join('');
-        }
-
-        const pContainer = document.getElementById('attachPageContainer');
-        if (pageProjects.length === 0) {
-          pContainer.innerHTML = '<div style="font-size:12px;color:var(--text-light);grid-column:1/-1;">暂无全局 Pages 项目，请先前往【项目设置】添加。</div>';
-        } else {
-          pContainer.innerHTML = pageProjects.map(p => \`
-            <label class="attach-checkbox-card">
-              <input type="checkbox" class="att-p-chk" value="\${escapeHtml(p.id)}" \${attP.has(p.id) ? 'checked' : ''}>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="\${escapeHtml(p.name)}">\${escapeHtml(p.name)} \${p.show === false ? '(停用)' : ''}</span>
-            </label>
-          \`).join('');
-        }
-      }
-
-      function openEditModal(idx = -1) {
-        const isEdit = idx >= 0;
-        const acc = isEdit ? accounts[idx] : {
-          identifier: '', description: '', cfAccount: '', cfPassword: '', emailPassword: '',
-          accountId: '', apiKey: '', apiTokens: [], customDomains: [], domain: '', cfDomain: false,
-          show: true, envs: [], attachedGroups: [], attachedWorkers: [], attachedPages: [],
-          deployTokenId: '', tempDeployToken: '', queryTokenId: '', tempQueryToken: '', usageAliases: {}
-        };
-        document.getElementById('modalTitle').textContent = isEdit ? '编辑服务器配置' : '新增服务器配置';
-        document.getElementById('editOriginalIdentifier').value = isEdit ? (acc.identifier || '') : '';
-        document.getElementById('editIdentifier').value = acc.identifier || '';
-        document.getElementById('editDescription').value = acc.description || '';
-        document.getElementById('editCfAccount').value = acc.cfAccount || '';
-        document.getElementById('editCfPassword').value = acc.cfPassword || '';
-        document.getElementById('editEmailPassword').value = acc.emailPassword || '';
-        document.getElementById('editAccountId').value = acc.accountId || '';
-        document.getElementById('editApiKey').value = acc.apiKey || '';
-        document.getElementById('editCfDomain').checked = acc.cfDomain === true;
-        document.getElementById('editShow').checked = acc.show !== false;
-
-        currentEditTokens = Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0
-          ? JSON.parse(JSON.stringify(acc.apiTokens))
-          : (acc.token ? [{ id: 'tok_init', name: '默认 Token', value: acc.token, active: true }] : []);
-
-        const firstTokId = currentEditTokens.find(t => t.active)?.id || currentEditTokens[0]?.id || '__other__';
-        currentDeployTokenId = acc.deployTokenId || firstTokId;
-        currentTempDeployToken = acc.tempDeployToken || '';
-        currentQueryTokenId = acc.queryTokenId || firstTokId;
-        currentTempQueryToken = acc.tempQueryToken || '';
-        document.getElementById('editTempDeployToken').value = currentTempDeployToken;
-        document.getElementById('editTempQueryToken').value = currentTempQueryToken;
-
-        const rawAliases = (acc.usageAliases && typeof acc.usageAliases === 'object') ? acc.usageAliases : {};
-        currentUsageAliases = Object.entries(rawAliases).map(([rawName, alias]) => ({
-          type: rawName.startsWith('pages-worker--') ? 'Pages' : '项目',
-          rawName,
-          alias
+    function getProjectKvList(p) {
+      if (Array.isArray(p.kvs) && p.kvs.length > 0) {
+        return p.kvs.filter(k => k && (k.name || k.binding)).map(k => ({
+          binding: String(k.binding || '').trim(),
+          name: String(k.name || '').trim(),
+          action: k.action === 'clear' ? 'clear' : 'keep'
         }));
-
-        currentEditDomains = Array.isArray(acc.customDomains) && acc.customDomains.length > 0
-          ? JSON.parse(JSON.stringify(acc.customDomains))
-          : (acc.domain ? String(acc.domain).split(/[\\s,;，；]+/).filter(Boolean).map((d, i) => ({ id: 'dom_' + i, domain: d, show: true })) : []);
-
-        renderApiTokenList();
-        renderUsageAliasList();
-        renderCustomDomainLists();
-
-        const accEnvList = document.getElementById('accEnvList');
-        accEnvList.innerHTML = '';
-        (acc.envs || []).forEach(e => addEnvItem('accEnvList', e));
-
-        renderAttachCheckboxes(acc);
-        collapseAllEditSections();
-        document.getElementById('editModal').classList.add('active');
       }
+      if ((p.kvName && p.kvName.trim()) || (p.kvBinding && p.kvBinding.trim())) {
+        return [{
+          binding: String(p.kvBinding || '').trim(),
+          name: String(p.kvName || '').trim(),
+          action: p.kvAction === 'clear' ? 'clear' : 'keep'
+        }];
+      }
+      return [];
+    }
 
-      document.getElementById('btnAdd').addEventListener('click', () => openEditModal(-1));
-      document.querySelectorAll('.closeModalBtn').forEach(b => b.addEventListener('click', () => document.getElementById('editModal').classList.remove('active')));
+    function getAccUsedDomainsDisplay(acc) {
+      const allDomObjs = Array.isArray(acc.customDomains) ? acc.customDomains : [];
+      const visibleSet = new Set(allDomObjs.filter(d => d && d.show === true && d.domain).map(d => d.domain.trim().toLowerCase()));
+      const selected = Array.isArray(acc.selectedDomains) ? acc.selectedDomains : [];
+      const used = selected.map(s => String(s || '').trim().toLowerCase()).filter(d => d && visibleSet.has(d));
+      if (used.length > 0) return used;
+      if (acc.domain) return String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+      return [];
+    }
 
-      document.getElementById('btnSaveAccount').addEventListener('click', async () => {
-        const originalIdentifier = document.getElementById('editOriginalIdentifier').value.trim();
-        const identifier = document.getElementById('editIdentifier').value.trim();
-        const description = document.getElementById('editDescription').value.trim();
-        const cfAccount = document.getElementById('editCfAccount').value.trim();
-        const cfPassword = document.getElementById('editCfPassword').value;
-        const emailPassword = document.getElementById('editEmailPassword').value;
-        const accountId = document.getElementById('editAccountId').value.trim();
-        const apiKey = document.getElementById('editApiKey').value.trim();
-        const cfDomain = document.getElementById('editCfDomain').checked;
-        const show = document.getElementById('editShow').checked;
+    function getAccActiveTokenName(acc) {
+      if (Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0) {
+        const act = acc.apiTokens.find(t => t.active && (t.usageType === 'deploy' || !t.usageType)) || acc.apiTokens.find(t => t.active) || acc.apiTokens[0];
+        return act ? (act.name || '未命名 Token') : '未设置';
+      }
+      return acc.token ? '默认 Token' : '未设置';
+    }
 
-        if (!identifier || !accountId) return alert('组标识名称和 Account ID 为必填项');
+    function renderAll() {
+      document.getElementById('zone1Count').textContent = accounts.length + ' 组';
+      document.getElementById('zone2Count').textContent = workerProjects.length + ' 项';
+      document.getElementById('zone3Count').textContent = pageProjects.length + ' 项';
+      document.getElementById('zoneGroupCount').textContent = projectGroups.length + ' 组';
+      document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
+      renderAccounts();
+      renderGlobalProjects('worker');
+      renderGlobalProjects('page');
+      renderProjectGroups();
+      renderQuotaAliasList();
+    }
 
-        const validTokens = currentEditTokens
-          .map((t, i) => ({
-            id: t.id || \`tok_\${i}\`,
-            name: String(t.name || \`Token \${i + 1}\`).trim(),
-            value: String(t.value || '').trim(),
-            active: t.active === true
-          }))
-          .filter(t => t.value);
+    // ==================== 额度项目标签设置区 ====================
+    function syncQuotaAliasFromDom() {
+      const rows = document.querySelectorAll('#quotaAliasList .qlbl-row');
+      quotaProjectLabels = Array.from(rows).map((row, idx) => ({
+        id: row.dataset.id || ('qlbl_' + idx),
+        projectType: row.querySelector('.qlbl-type').value === 'page' ? 'page' : 'worker',
+        projectName: row.querySelector('.qlbl-name').value.trim(),
+        alias: row.querySelector('.qlbl-alias').value.trim(),
+        dailyQuota: Math.max(1, parseInt(row.querySelector('.qlbl-quota').value, 10) || 100000)
+      })).filter(x => x.projectName || x.alias);
+    }
 
-        const tempDeployToken = document.getElementById('editTempDeployToken').value.trim();
-        const tempQueryToken = document.getElementById('editTempQueryToken').value.trim();
-
-        if (validTokens.length === 0 && !tempDeployToken) {
-          return alert('请至少添加一个 API Token，或在“部署使用”中选择其它并填写临时 Token');
-        }
-        if (validTokens.length > 0 && !validTokens.some(t => t.active)) validTokens[0].active = true;
-        const activeTokenObj = validTokens.find(t => t.active) || validTokens[0];
-
-        const usageAliasesObj = {};
-        currentUsageAliases.forEach(row => {
-          const r = String(row.rawName || '').trim();
-          const a = String(row.alias || '').trim();
-          if (r && a) usageAliasesObj[r] = a;
+    function renderQuotaAliasList() {
+      const box = document.getElementById('quotaAliasList');
+      if (!box) return;
+      box.innerHTML = '';
+      if (!quotaProjectLabels.length) {
+        box.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:12px; padding:10px;">暂无项目别名配置，点击右上角“添加别名”进行设置。</div>';
+        return;
+      }
+      quotaProjectLabels.forEach((item, idx) => {
+        const row = document.createElement('div');
+        row.className = 'list-item-card qlbl-row';
+        row.dataset.id = item.id || ('qlbl_' + idx);
+        row.innerHTML =
+          '<select class="qlbl-type" style="width:92px; padding:6px 8px; font-size:12px; background:#fff;">' +
+            '<option value="worker" ' + (item.projectType !== 'page' ? 'selected' : '') + '>Worker</option>' +
+            '<option value="page" ' + (item.projectType === 'page' ? 'selected' : '') + '>Pages</option>' +
+          '</select>' +
+          '<input type="text" class="qlbl-name" placeholder="原项目名称" value="' + escapeHtml(item.projectName || '') + '" style="flex:1.5; min-width:120px; padding:6px 8px; font-size:12px; background:#fff;">' +
+          '<input type="text" class="qlbl-alias" placeholder="项目别名/标签" value="' + escapeHtml(item.alias || '') + '" style="flex:1.5; min-width:120px; padding:6px 8px; font-size:12px; background:#fff;">' +
+          '<input type="number" class="qlbl-quota" placeholder="日额度" value="' + escapeHtml(item.dailyQuota || 100000) + '" style="width:105px; padding:6px 8px; font-size:12px; background:#fff;">' +
+          '<button type="button" class="btn-icon qlbl-del" style="color:#ef4444" title="删除">' + ICONS.del + '</button>';
+        row.querySelector('.qlbl-del').addEventListener('click', () => {
+          syncQuotaAliasFromDom();
+          quotaProjectLabels.splice(idx, 1);
+          document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
+          renderQuotaAliasList();
         });
+        box.appendChild(row);
+      });
+    }
 
-        const validDomains = currentEditDomains
-          .map((d, i) => ({
-            id: d.id || \`dom_\${i}\`,
-            domain: String(d.domain || '').trim().replace(/^https?:\\/\\//i, '').replace(/\\/.*$/, '').toLowerCase(),
-            show: d.show === true
-          }))
-          .filter(d => d.domain);
+    document.getElementById('btnAddQuotaAlias').addEventListener('click', (e) => {
+      e.stopPropagation();
+      syncQuotaAliasFromDom();
+      quotaProjectLabels.push({
+        id: 'qlbl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        projectType: 'worker',
+        projectName: '',
+        alias: '',
+        dailyQuota: 100000
+      });
+      setZoneExpanded('zoneQuotaAliasBody', true);
+      document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
+      renderQuotaAliasList();
+    });
 
-        const envs = [];
-        document.querySelectorAll('#accEnvList > div').forEach(r => {
-          const name = r.querySelector('.env-name').value.trim();
-          const value = r.querySelector('.env-value').value.trim();
-          const action = r.querySelector('.env-action').value;
-          if (name) envs.push({ name, value, action });
-        });
+    document.getElementById('btnSaveQuotaAliases').addEventListener('click', async () => {
+      syncQuotaAliasFromDom();
+      const res = await saveGlobalProjectsToServer();
+      if (res.success) {
+        document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
+        alert('✅ 项目别名已保存');
+      } else {
+        alert('❌ 保存失败');
+      }
+    });
 
-        const attachedGroups = Array.from(document.querySelectorAll('.att-g-chk:checked')).map(c => c.value);
-        const attachedWorkers = Array.from(document.querySelectorAll('.att-w-chk:checked')).map(c => c.value);
-        const attachedPages = Array.from(document.querySelectorAll('.att-p-chk:checked')).map(c => c.value);
+    // ==================== 渲染第一区：服务器组 ====================
+    function renderAccounts() {
+      const container = document.getElementById('accountList');
+      container.innerHTML = '';
+      if (accounts.length === 0) { container.innerHTML = '<p style="text-align:center; color:#94a3b8; font-size:13px; margin:10px 0;">暂无服务器组，请点击右上角添加。</p>'; return; }
 
-        const payload = {
-          originalIdentifier,
-          identifier,
-          description,
-          cfAccount,
-          cfPassword,
-          emailPassword,
-          accountId,
-          apiKey,
-          apiTokens: validTokens,
-          deployTokenId: currentDeployTokenId || (activeTokenObj ? activeTokenObj.id : '__other__'),
-          tempDeployToken,
-          queryTokenId: currentQueryTokenId || (activeTokenObj ? activeTokenObj.id : '__other__'),
-          tempQueryToken,
-          usageAliases: usageAliasesObj,
-          token: activeTokenObj ? activeTokenObj.value : tempDeployToken,
-          customDomains: validDomains,
-          domain: validDomains.filter(d => d.show).map(d => d.domain).join(', '),
-          cfDomain,
-          show,
-          envs,
-          attachedGroups,
-          attachedWorkers,
-          attachedPages
-        };
-        const res = await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-        const result = await res.json();
-        if (!result.success) return alert(result.error || '保存失败');
-        document.getElementById('editModal').classList.remove('active');
-        loadData();
+      accounts.forEach((acc, accIdx) => {
+        const div = document.createElement('div'); div.className = 'account-item';
+        const hideTag = acc.show === false ? '<span style="color:#ef4444;font-size:12px;font-weight:normal;">[隐藏]</span>' : '';
+        const descTag = acc.description ? '<span class="tag-pill">' + escapeHtml(acc.description) + '</span>' : '';
+        const usedDomains = getAccUsedDomainsDisplay(acc);
+        const domainTag = usedDomains.length > 0 ? '<span class="tag-pill domain">使用: ' + escapeHtml(usedDomains.join(', ')) + '</span>' : '';
+        const cfTag = acc.cfDomain === true
+          ? '<span class="tag-pill cf-on">CF域名: 开启(Prod开/Prev关)</span>'
+          : '<span class="tag-pill cf-off">CF域名: 关闭</span>';
+        const disUp = accIdx === 0 ? 'disabled' : '', disDn = accIdx === accounts.length - 1 ? 'disabled' : '';
+
+        const attachedW = (acc.attachedWorkers || []).map(id => workerProjects.find(w => w.id === id)).filter(Boolean);
+        const attachedP = (acc.attachedPages || []).map(id => pageProjects.find(p => p.id === id)).filter(Boolean);
+
+        let htmlStr = '<div class="account-header">' +
+          '<div class="account-header-left"><h3>' + escapeHtml(acc.identifier) + '</h3>' + descTag + hideTag + domainTag + cfTag + '</div>' +
+          '<div class="account-header-right">' +
+            '<button class="btn-icon move-acc-up" ' + disUp + ' data-idx="' + accIdx + '">' + ICONS.up + '</button>' +
+            '<button class="btn-icon move-acc-down" ' + disDn + ' data-idx="' + accIdx + '">' + ICONS.down + '</button>' +
+            '<button class="btn-icon edit-btn" data-id="' + escapeHtml(acc.identifier) + '" style="color:var(--primary)">' + ICONS.edit + '</button>' +
+            '<button class="btn-icon delete-btn" data-id="' + escapeHtml(acc.identifier) + '" style="color:#ef4444">' + ICONS.del + '</button>' +
+            '<span class="arrow" style="color:#94a3b8; font-size:12px; margin-left:8px;">▼</span>' +
+          '</div></div><div class="project-list">';
+
+        let summaryHtml = '<div style="font-size:12px; color:#64748b; margin-bottom:6px;">' +
+          '<b>Account ID:</b> ' + escapeHtml(acc.accountId) +
+          ' | <b>使用 Token:</b> ' + escapeHtml(getAccActiveTokenName(acc)) +
+          (acc.cfAccount ? ' | <b>CF账号:</b> ' + escapeHtml(acc.cfAccount) : '') +
+          ' | <b>使用域名:</b> ' + escapeHtml(usedDomains.join(', ') || '未设置') +
+          ' | <b>CF域名:</b> ' + (acc.cfDomain === true ? '开启 (Production 开 / Preview 关)' : '关闭 (Production 关 / Preview 关)') +
+        '</div>';
+        summaryHtml += '<div style="margin-bottom:6px;"><span style="font-size:12px; color:#475569; font-weight:500;">已附加 Workers (' + attachedW.length + ')：</span>' +
+          (attachedW.length ? attachedW.map(w => '<span class="tag-pill worker">' + escapeHtml(w.name) + (w.subdomain ? ' (' + escapeHtml(w.subdomain) + ')' : '') + '</span>').join('') : '<span style="font-size:12px;color:#94a3b8;">无</span>') + '</div>';
+        summaryHtml += '<div><span style="font-size:12px; color:#475569; font-weight:500;">已附加 Pages (' + attachedP.length + ')：</span>' +
+          (attachedP.length ? attachedP.map(p => '<span class="tag-pill page">' + escapeHtml(p.name) + (p.subdomain ? ' (' + escapeHtml(p.subdomain) + ')' : '') + '</span>').join('') : '<span style="font-size:12px;color:#94a3b8;">无</span>') + '</div>';
+
+        htmlStr += summaryHtml + '</div>';
+        div.innerHTML = htmlStr;
+        container.appendChild(div);
       });
 
-      async function deleteAccount(identifier) {
-        if (!confirm(\`确定删除服务器 [\${identifier}] 吗？\`)) return;
-        await fetch(\`/api/accounts?identifier=\${encodeURIComponent(identifier)}\`, { method: 'DELETE' });
-        loadData();
-      }
-
-      // ==================== 项目设置与分组 管理逻辑 ====================
-      function renderGlobalProjectsList() {
-        const gListEl = document.getElementById('globalGroupList');
-        if (projectGroups.length === 0) {
-          gListEl.innerHTML = '<p style="font-size:12px;color:#4f46e5;">暂无项目分组，点击右上角新增分组可将多个 Worker / Pages 归为一组。</p>';
-        } else {
-          gListEl.innerHTML = projectGroups.map((g, idx) => {
-            const wNames = (g.workerIds || []).map(id => workerProjects.find(w => w.id === id)?.name).filter(Boolean);
-            const pNames = (g.pageIds || []).map(id => pageProjects.find(p => p.id === id)?.name).filter(Boolean);
-            return \`
-              <div class="proj-item-card" style="border-color:#c7d2fe;">
-                <div style="flex:1; min-width:200px;">
-                  <div style="font-weight:600; font-size:14px; color:#312e81;">📁 \${escapeHtml(g.name)}</div>
-                  <div style="font-size:11px; color:#64748b; margin-top:4px; line-height:1.5;">
-                    \${wNames.length > 0 ? \`<span class="badge badge-w">Worker: \${escapeHtml(wNames.join(', '))}</span> \` : ''}
-                    \${pNames.length > 0 ? \`<span class="badge badge-p">Pages: \${escapeHtml(pNames.join(', '))}</span>\` : ''}
-                    \${wNames.length === 0 && pNames.length === 0 ? '暂无关联项目' : ''}
-                  </div>
-                </div>
-                <div style="display:flex; gap:4px; align-items:center;">
-                  <button type="button" class="btn-icon edit-grp-tpl" data-idx="\${idx}" title="编辑分组">\${icons.edit}</button>
-                  <button type="button" class="btn-icon del-grp-tpl" data-idx="\${idx}" style="color:#ef4444;" title="删除分组">\${icons.del}</button>
-                </div>
-              </div>
-            \`;
-          }).join('');
-        }
-
-        const wListEl = document.getElementById('globalWorkerList');
-        if (workerProjects.length === 0) {
-          wListEl.innerHTML = '<p style="font-size:12px;color:var(--text-light);">暂无 Worker 项目</p>';
-        } else {
-          wListEl.innerHTML = workerProjects.map((w, idx) => {
-            const kvs = Array.isArray(w.kvs) && w.kvs.length > 0 ? w.kvs : (w.kvName ? [{ binding: w.kvBinding, name: w.kvName }] : []);
-            const kvStr = kvs.map(k => (k.binding ? \`\${k.binding}:\` : '') + k.name).filter(Boolean).join(', ');
-            return \`
-              <div class="proj-item-card">
-                <div style="flex:1; min-width:180px;">
-                  <div style="font-weight:600; font-size:14px;">
-                    \${escapeHtml(w.name)}
-                    \${w.subdomain ? \`<span class="badge" style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;">子域: \${escapeHtml(w.subdomain)}</span>\` : ''}
-                    \${w.show === false ? '<span class="badge" style="background:#f1f2f6;color:#7f8c8d;">已停用</span>' : ''}
-                  </div>
-                  <div style="font-size:11px; color:var(--text-light); margin-top:2px;">
-                    \${kvStr ? \`KV: \${escapeHtml(kvStr)} | \` : ''}源: \${escapeHtml(w.codeUrl || '默认')}
-                  </div>
-                </div>
-                <div style="display:flex; gap:4px; align-items:center;">
-                  <button type="button" class="btn-icon edit-w-tpl" data-idx="\${idx}" title="编辑">\${icons.edit}</button>
-                  <button type="button" class="btn-icon del-w-tpl" data-idx="\${idx}" style="color:#ef4444;" title="删除">\${icons.del}</button>
-                </div>
-              </div>
-            \`;
-          }).join('');
-        }
-
-        const pListEl = document.getElementById('globalPageList');
-        if (pageProjects.length === 0) {
-          pListEl.innerHTML = '<p style="font-size:12px;color:var(--text-light);">暂无 Pages 项目</p>';
-        } else {
-          pListEl.innerHTML = pageProjects.map((p, idx) => {
-            const kvs = Array.isArray(p.kvs) && p.kvs.length > 0 ? p.kvs : (p.kvName ? [{ binding: p.kvBinding, name: p.kvName }] : []);
-            const kvStr = kvs.map(k => (k.binding ? \`\${k.binding}:\` : '') + k.name).filter(Boolean).join(', ');
-            return \`
-              <div class="proj-item-card">
-                <div style="flex:1; min-width:180px;">
-                  <div style="font-weight:600; font-size:14px;">
-                    \${escapeHtml(p.name)}
-                    \${p.subdomain ? \`<span class="badge" style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;">子域: \${escapeHtml(p.subdomain)}</span>\` : ''}
-                    \${p.show === false ? '<span class="badge" style="background:#f1f2f6;color:#7f8c8d;">已停用</span>' : ''}
-                  </div>
-                  <div style="font-size:11px; color:var(--text-light); margin-top:2px;">
-                    \${kvStr ? \`KV: \${escapeHtml(kvStr)} | \` : ''}ZIP: \${escapeHtml(p.codeUrl || '默认')}
-                  </div>
-                </div>
-                <div style="display:flex; gap:4px; align-items:center;">
-                  <button type="button" class="btn-icon edit-p-tpl" data-idx="\${idx}" title="编辑">\${icons.edit}</button>
-                  <button type="button" class="btn-icon del-p-tpl" data-idx="\${idx}" style="color:#ef4444;" title="删除">\${icons.del}</button>
-                </div>
-              </div>
-            \`;
-          }).join('');
-        }
-
-        gListEl.querySelectorAll('.edit-grp-tpl').forEach(b => b.addEventListener('click', () => openGroupItemModal(parseInt(b.dataset.idx))));
-        gListEl.querySelectorAll('.del-grp-tpl').forEach(b => b.addEventListener('click', () => deleteGroupTpl(parseInt(b.dataset.idx))));
-
-        wListEl.querySelectorAll('.edit-w-tpl').forEach(b => b.addEventListener('click', () => openProjectItemModal('worker', parseInt(b.dataset.idx))));
-        wListEl.querySelectorAll('.del-w-tpl').forEach(b => b.addEventListener('click', () => deleteProjectTpl('worker', parseInt(b.dataset.idx))));
-        pListEl.querySelectorAll('.edit-p-tpl').forEach(b => b.addEventListener('click', () => openProjectItemModal('page', parseInt(b.dataset.idx))));
-        pListEl.querySelectorAll('.del-p-tpl').forEach(b => b.addEventListener('click', () => deleteProjectTpl('page', parseInt(b.dataset.idx))));
-      }
-
-      async function saveGlobalProjectsToServer() {
-        await fetch('/api/projects', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workerProjects, pageProjects, projectGroups })
-        });
-      }
-
-      document.getElementById('btnManageProjects').addEventListener('click', () => {
-        renderGlobalProjectsList();
-        document.getElementById('projectManagerModal').classList.add('active');
-      });
-      document.querySelectorAll('.closeProjectManagerBtn').forEach(b => b.addEventListener('click', () => {
-        document.getElementById('projectManagerModal').classList.remove('active');
-        loadData();
+      document.querySelectorAll('#accountList .account-header').forEach(h => h.addEventListener('click', function (e) {
+        if (e.target.closest('button')) return;
+        const list = this.nextElementSibling;
+        list.classList.toggle('active');
+        const arrow = this.querySelector('.arrow');
+        if (arrow) arrow.textContent = list.classList.contains('active') ? '▲' : '▼';
       }));
+      document.querySelectorAll('.move-acc-up').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); if (moveArrItem(accounts, parseInt(b.dataset.idx), -1)) saveAccountsOrder(); }));
+      document.querySelectorAll('.move-acc-down').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); if (moveArrItem(accounts, parseInt(b.dataset.idx), 1)) saveAccountsOrder(); }));
+      document.querySelectorAll('.edit-btn').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openEditAccount(b.dataset.id); }));
+      document.querySelectorAll('.delete-btn').forEach(b => b.addEventListener('click', async e => {
+        e.stopPropagation(); if (confirm('删除服务器组 ' + b.dataset.id + '？')) { await fetch('/api/accounts?identifier=' + encodeURIComponent(b.dataset.id), { method: 'DELETE' }); loadAccounts(); }
+      }));
+    }
 
-      function openGroupItemModal(idx = -1) {
-        const isEdit = idx >= 0;
-        const grp = isEdit ? projectGroups[idx] : { id: '', name: '', workerIds: [], pageIds: [] };
-        document.getElementById('groupModalTitle').textContent = isEdit ? '编辑项目分组' : '新增项目分组';
-        document.getElementById('groupModalId').value = grp.id || '';
-        document.getElementById('groupNameInput').value = grp.name || '';
+    function buildProjectDetailElement(p, originalIdx, totalLen, type) {
+      const hTag = p.show === false ? '<span style="color:#ef4444">[隐藏]</span> ' : '';
+      const kvList = getProjectKvList(p);
+      const kvInfo = kvList.length > 0
+        ? ('KV: ' + kvList.map(k => (k.binding || '(原KV变量)') + ' -> ' + (k.name || '(未填仓库)') + (k.action === 'clear' ? '(清)' : '')).join(' ; '))
+        : '保留原KV关系';
+      const subInfo = p.subdomain ? (' | 子域: <span style="color:#10b981;">' + escapeHtml(p.subdomain) + '</span>') : '';
+      const envCount = (p.envs || []).filter(e => e.name).length;
+      const envInfo = envCount > 0 ? (' | 独立ENV: ' + envCount + '项') : '';
+      const boundGroupNames = projectGroups
+        .filter(g => (type === 'worker' ? (g.workerIds || []).includes(p.id) : (g.pageIds || []).includes(p.id)))
+        .map(g => g.name);
+      const grpInfo = boundGroupNames.length > 0 ? (' | 分组: ' + boundGroupNames.join(', ')) : '';
+      const uDis = originalIdx === 0 ? 'disabled' : '', dDis = originalIdx === totalLen - 1 ? 'disabled' : '';
 
-        const wSet = new Set(grp.workerIds || []);
-        const pSet = new Set(grp.pageIds || []);
+      const div = document.createElement('div');
+      div.className = 'project-detail';
+      div.innerHTML =
+        '<div class="project-detail-info">' + hTag + '<b>' + escapeHtml(p.name) + '</b><br>' +
+          '<span style="font-size:11px;">' + escapeHtml(kvInfo) + subInfo + envInfo + escapeHtml(grpInfo) + ' | 源: ' + escapeHtml(p.codeUrl || '默认') + '</span>' +
+        '</div>' +
+        '<div class="project-detail-actions">' +
+          '<button class="btn-icon p-up" ' + uDis + ' data-type="' + type + '" data-idx="' + originalIdx + '">' + ICONS.up + '</button>' +
+          '<button class="btn-icon p-dn" ' + dDis + ' data-type="' + type + '" data-idx="' + originalIdx + '">' + ICONS.down + '</button>' +
+          '<button class="btn-icon p-edit" data-type="' + type + '" data-id="' + escapeHtml(p.id) + '" style="color:var(--primary)">' + ICONS.edit + '</button>' +
+          '<button class="btn-icon p-del" data-type="' + type + '" data-id="' + escapeHtml(p.id) + '" style="color:#ef4444">' + ICONS.del + '</button>' +
+        '</div>';
+      return div;
+    }
 
-        const wBox = document.getElementById('groupSelectWorkers');
-        wBox.innerHTML = workerProjects.length === 0
-          ? '<div style="font-size:12px;color:var(--text-light);">暂无 Worker 项目</div>'
-          : workerProjects.map(w => \`
-              <label class="attach-checkbox-card">
-                <input type="checkbox" class="grp-w-chk" value="\${escapeHtml(w.id)}" \${wSet.has(w.id) ? 'checked' : ''}>
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">\${escapeHtml(w.name)}</span>
-              </label>
-            \`).join('');
+    // ==================== 渲染第二区 & 第三区：全局项目列表 ====================
+    function renderGlobalProjects(type) {
+      const list = type === 'worker' ? workerProjects : pageProjects;
+      const container = document.getElementById(type === 'worker' ? 'globalWorkerList' : 'globalPageList');
+      container.innerHTML = '';
 
-        const pBox = document.getElementById('groupSelectPages');
-        pBox.innerHTML = pageProjects.length === 0
-          ? '<div style="font-size:12px;color:var(--text-light);">暂无 Pages 项目</div>'
-          : pageProjects.map(p => \`
-              <label class="attach-checkbox-card">
-                <input type="checkbox" class="grp-p-chk" value="\${escapeHtml(p.id)}" \${pSet.has(p.id) ? 'checked' : ''}>
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">\${escapeHtml(p.name)}</span>
-              </label>
-            \`).join('');
-
-        document.getElementById('groupItemModal').classList.add('active');
+      if (!list || list.length === 0) {
+        container.innerHTML = '<p style="text-align:center; color:#94a3b8; font-size:13px; margin:10px 0;">暂无项目，请点击右上角新增。</p>';
+        return;
       }
 
-      document.getElementById('btnNewGroupTpl').addEventListener('click', () => openGroupItemModal(-1));
-      document.getElementById('btnCancelGroupItem').addEventListener('click', () => {
-        document.getElementById('groupItemModal').classList.remove('active');
+      const visibleItems = [];
+      const hiddenItems = [];
+      list.forEach((p, idx) => {
+        if (p.show === false) hiddenItems.push({ p, idx });
+        else visibleItems.push({ p, idx });
       });
 
-      document.getElementById('btnSaveGroupItem').addEventListener('click', async () => {
-        const id = document.getElementById('groupModalId').value;
-        const name = document.getElementById('groupNameInput').value.trim();
-        if (!name) return alert('分组名称必填');
-
-        const workerIds = Array.from(document.querySelectorAll('.grp-w-chk:checked')).map(c => c.value);
-        const pageIds = Array.from(document.querySelectorAll('.grp-p-chk:checked')).map(c => c.value);
-
-        if (id) {
-          const idx = projectGroups.findIndex(g => g.id === id);
-          if (idx >= 0) projectGroups[idx] = { id, name, workerIds, pageIds };
-        } else {
-          projectGroups.push({ id: \`grp_\${Date.now()}_\${Math.random().toString(36).slice(2, 6)}\`, name, workerIds, pageIds });
-        }
-        await saveGlobalProjectsToServer();
-        document.getElementById('groupItemModal').classList.remove('active');
-        renderGlobalProjectsList();
-      });
-
-      async function deleteGroupTpl(idx) {
-        const g = projectGroups[idx];
-        if (!g || !confirm(\`确定删除项目分组 [\${g.name}] 吗？\`)) return;
-        projectGroups.splice(idx, 1);
-        await saveGlobalProjectsToServer();
-        renderGlobalProjectsList();
-      }
-
-      function openProjectItemModal(type, idx = -1) {
-        const isW = type === 'worker';
-        const list = isW ? workerProjects : pageProjects;
-        const item = idx >= 0 ? list[idx] : { id: '', name: '', kvs: [], kvBinding: '', kvName: '', kvAction: 'keep', codeUrl: '', subdomain: '', envs: [], show: true };
-
-        document.getElementById('projModalTitle').textContent = (idx >= 0 ? '编辑' : '新增') + (isW ? ' Worker 项目' : ' Pages 项目');
-        document.getElementById('projModalType').value = type;
-        document.getElementById('projModalId').value = item.id || '';
-        document.getElementById('projNameInput').value = item.name || '';
-        document.getElementById('projSubdomainInput').value = item.subdomain || '';
-        document.getElementById('projUrlLabel').textContent = isW ? '代码源地址 (支持填相对路径配合缺省前缀)' : 'ZIP 地址 (支持填相对路径配合缺省前缀)';
-        document.getElementById('projUrlInput').value = item.codeUrl || '';
-        document.getElementById('projShowInput').checked = item.show !== false;
-
-        const kvListEl = document.getElementById('projKvList');
-        kvListEl.innerHTML = '';
-        const kvs = Array.isArray(item.kvs) && item.kvs.length > 0
-          ? item.kvs
-          : ((item.kvName || item.kvBinding) ? [{ binding: item.kvBinding || '', name: item.kvName || '', action: item.kvAction || 'keep' }] : []);
-        if (kvs.length > 0) {
-          kvs.forEach(k => addProjKvItem(k));
-        } else {
-          addProjKvItem();
-        }
-
-        const envListEl = document.getElementById('projEnvList');
-        envListEl.innerHTML = '';
-        (item.envs || []).forEach(e => addEnvItem('projEnvList', e));
-
-        document.getElementById('projectItemModal').classList.add('active');
-      }
-
-      document.getElementById('btnNewWorkerTpl').addEventListener('click', () => openProjectItemModal('worker', -1));
-      document.getElementById('btnNewPageTpl').addEventListener('click', () => openProjectItemModal('page', -1));
-      document.getElementById('btnCancelProjectItem').addEventListener('click', () => document.getElementById('projectItemModal').classList.remove('active'));
-
-      document.getElementById('btnSaveProjectItem').addEventListener('click', async () => {
-        const type = document.getElementById('projModalType').value;
-        const id = document.getElementById('projModalId').value;
-        const name = document.getElementById('projNameInput').value.trim();
-        if (!name) return alert('项目名称必填');
-
-        const kvs = [];
-        document.querySelectorAll('#projKvList > div').forEach(r => {
-          const binding = r.querySelector('.pkv-binding').value.trim();
-          const kName = r.querySelector('.pkv-name').value.trim();
-          const action = r.querySelector('.pkv-action').value;
-          if (kName || binding) kvs.push({ binding, name: kName, action });
+      if (visibleItems.length === 0) {
+        const emptyTip = document.createElement('p');
+        emptyTip.style.cssText = 'text-align:center; color:#94a3b8; font-size:12px; margin:6px 0;';
+        emptyTip.textContent = '暂无启用显示的项目';
+        container.appendChild(emptyTip);
+      } else {
+        visibleItems.forEach(({ p, idx }) => {
+          container.appendChild(buildProjectDetailElement(p, idx, list.length, type));
         });
-        const firstKv = kvs[0] || { binding: '', name: '', action: 'keep' };
+      }
 
-        const envs = [];
-        document.querySelectorAll('#projEnvList > div').forEach(r => {
-          const eName = r.querySelector('.env-name').value.trim();
-          const eVal = r.querySelector('.env-value').value.trim();
-          const eAct = r.querySelector('.env-action').value;
-          if (eName) envs.push({ name: eName, value: eVal, action: eAct });
+      if (hiddenItems.length > 0) {
+        const stateKey = type === 'worker' ? 'hiddenWorker' : 'hiddenPage';
+        const isExpanded = !!collapseState[stateKey];
+
+        const wrap = document.createElement('div');
+        wrap.className = 'hidden-proj-wrapper';
+
+        const header = document.createElement('div');
+        header.className = 'hidden-proj-header';
+        header.innerHTML = '<span>🙈 隐藏的项目 (' + hiddenItems.length + ')</span><span class="h-arrow">' + (isExpanded ? '▲' : '▼') + '</span>';
+
+        const body = document.createElement('div');
+        body.className = 'hidden-proj-body' + (isExpanded ? ' active' : '');
+
+        hiddenItems.forEach(({ p, idx }) => {
+          body.appendChild(buildProjectDetailElement(p, idx, list.length, type));
         });
 
-        const obj = {
-          id: id || \`\${type === 'worker' ? 'w' : 'p'}_\${Date.now()}_\${Math.random().toString(36).slice(2, 6)}\`,
-          name,
-          kvs,
-          kvBinding: firstKv.binding,
-          kvName: firstKv.name,
-          kvAction: firstKv.action,
-          codeUrl: document.getElementById('projUrlInput').value.trim(),
-          subdomain: document.getElementById('projSubdomainInput').value.trim(),
-          envs,
-          show: document.getElementById('projShowInput').checked
-        };
+        header.addEventListener('click', () => {
+          const next = !body.classList.contains('active');
+          collapseState[stateKey] = next;
+          body.classList.toggle('active', next);
+          header.querySelector('.h-arrow').textContent = next ? '▲' : '▼';
+        });
 
-        const list = type === 'worker' ? workerProjects : pageProjects;
-        if (id) {
-          const idx = list.findIndex(x => x.id === id);
-          if (idx >= 0) list[idx] = obj;
+        wrap.appendChild(header);
+        wrap.appendChild(body);
+        container.appendChild(wrap);
+      }
+
+      container.querySelectorAll('.p-up').forEach(b => b.addEventListener('click', async () => {
+        const arr = b.dataset.type === 'worker' ? workerProjects : pageProjects;
+        if (moveArrItem(arr, parseInt(b.dataset.idx), -1)) { await saveGlobalProjectsToServer(); renderAll(); }
+      }));
+      container.querySelectorAll('.p-dn').forEach(b => b.addEventListener('click', async () => {
+        const arr = b.dataset.type === 'worker' ? workerProjects : pageProjects;
+        if (moveArrItem(arr, parseInt(b.dataset.idx), 1)) { await saveGlobalProjectsToServer(); renderAll(); }
+      }));
+      container.querySelectorAll('.p-edit').forEach(b => b.addEventListener('click', () => openProjModal(b.dataset.type, b.dataset.id)));
+      container.querySelectorAll('.p-del').forEach(b => b.addEventListener('click', async () => {
+        if (!confirm('确认删除此全局项目配置？')) return;
+        const id = b.dataset.id;
+        if (b.dataset.type === 'worker') {
+          workerProjects = workerProjects.filter(w => w.id !== id);
+          projectGroups.forEach(g => { g.workerIds = (g.workerIds || []).filter(x => x !== id); });
         } else {
-          list.push(obj);
+          pageProjects = pageProjects.filter(p => p.id !== id);
+          projectGroups.forEach(g => { g.pageIds = (g.pageIds || []).filter(x => x !== id); });
+        }
+        await saveGlobalProjectsToServer();
+        renderAll();
+      }));
+    }
+
+    // ==================== 渲染项目分组设置区 ====================
+    function isGroupAllSelectedInEditor(grp) {
+      const wIds = grp.workerIds || [];
+      const pIds = grp.pageIds || [];
+      const total = wIds.length + pIds.length;
+      if (total === 0) return false;
+      const wChecked = wIds.every(id => {
+        const cb = document.querySelector('.pgrp-item-cb[data-grp-id="' + grp.id + '"][data-type="worker"][data-proj-id="' + id + '"]');
+        return cb && cb.checked;
+      });
+      const pChecked = pIds.every(id => {
+        const cb = document.querySelector('.pgrp-item-cb[data-grp-id="' + grp.id + '"][data-type="page"][data-proj-id="' + id + '"]');
+        return cb && cb.checked;
+      });
+      return wChecked && pChecked;
+    }
+
+    function renderProjectGroups() {
+      const container = document.getElementById('projectGroupList');
+      container.innerHTML = '';
+      if (!projectGroups || projectGroups.length === 0) {
+        container.innerHTML = '<p style="text-align:center; color:#94a3b8; font-size:13px; margin:10px 0;">暂无项目分组，点击右上角“新建分组”或前往项目设置中“绑定分组”。</p>';
+        return;
+      }
+
+      projectGroups.forEach((grp, gIdx) => {
+        const isExpanded = !!collapseState.pgrpExpanded[grp.id];
+        const wList = (grp.workerIds || []).map(id => workerProjects.find(w => w.id === id)).filter(Boolean);
+        const pList = (grp.pageIds || []).map(id => pageProjects.find(p => p.id === id)).filter(Boolean);
+        const disUp = gIdx === 0 ? 'disabled' : '';
+        const disDn = gIdx === projectGroups.length - 1 ? 'disabled' : '';
+
+        const card = document.createElement('div');
+        card.className = 'pgrp-card';
+
+        let chipsHtml = '';
+        if (wList.length === 0 && pList.length === 0) {
+          chipsHtml = '<div style="font-size:12px; color:#94a3b8;">当前分组暂未绑定项目</div>';
+        } else {
+          chipsHtml = '<div class="pgrp-bound-list">' +
+            wList.map(w =>
+              '<span class="bound-chip">' +
+                '<input type="checkbox" class="pgrp-item-cb" data-grp-id="' + escapeHtml(grp.id) + '" data-type="worker" data-proj-id="' + escapeHtml(w.id) + '">' +
+                '<span>🚀 ' + escapeHtml(w.name) + '</span>' +
+                '<span class="unbind-x" data-grp-id="' + escapeHtml(grp.id) + '" data-type="worker" data-proj-id="' + escapeHtml(w.id) + '" title="解除绑定（不删除项目）">×</span>' +
+              '</span>'
+            ).join('') +
+            pList.map(p =>
+              '<span class="bound-chip">' +
+                '<input type="checkbox" class="pgrp-item-cb" data-grp-id="' + escapeHtml(grp.id) + '" data-type="page" data-proj-id="' + escapeHtml(p.id) + '">' +
+                '<span>📄 ' + escapeHtml(p.name) + '</span>' +
+                '<span class="unbind-x" data-grp-id="' + escapeHtml(grp.id) + '" data-type="page" data-proj-id="' + escapeHtml(p.id) + '" title="解除绑定（不删除项目）">×</span>' +
+              '</span>'
+            ).join('') +
+          '</div>';
         }
 
-        await saveGlobalProjectsToServer();
-        document.getElementById('projectItemModal').classList.remove('active');
-        renderGlobalProjectsList();
+        const availWorkers = workerProjects.filter(w => !(grp.workerIds || []).includes(w.id));
+        const availPages = pageProjects.filter(p => !(grp.pageIds || []).includes(p.id));
+        let addBindHtml = '';
+        if (availWorkers.length > 0 || availPages.length > 0) {
+          let opts = '<option value="">选择要绑定的既有项目...</option>';
+          availWorkers.forEach(w => { opts += '<option value="worker:' + escapeHtml(w.id) + '">[Worker] ' + escapeHtml(w.name) + '</option>'; });
+          availPages.forEach(p => { opts += '<option value="page:' + escapeHtml(p.id) + '">[Pages] ' + escapeHtml(p.name) + '</option>'; });
+          addBindHtml =
+            '<div style="display:flex; gap:8px; margin-top:10px; align-items:center;">' +
+              '<select class="pgrp-add-select" data-grp-id="' + escapeHtml(grp.id) + '" style="flex:1; padding:7px 10px; font-size:12px;">' + opts + '</select>' +
+              '<button type="button" class="btn-primary pgrp-add-bind-btn" data-grp-id="' + escapeHtml(grp.id) + '" style="padding:7px 12px; font-size:12px; flex-shrink:0;">➕ 添加绑定</button>' +
+            '</div>';
+        }
+
+        card.innerHTML =
+          '<div class="pgrp-header" data-grp-id="' + escapeHtml(grp.id) + '">' +
+            '<div class="pgrp-header-left">' +
+              '<input type="checkbox" class="pgrp-select-all-cb" data-grp-id="' + escapeHtml(grp.id) + '" title="全选/取消全选组内项目">' +
+              '<span class="pgrp-name-text">' + escapeHtml(grp.name) + '</span>' +
+              '<span class="tag-pill grp">' + (wList.length + pList.length) + ' 项</span>' +
+            '</div>' +
+            '<div class="pgrp-header-right">' +
+              '<button type="button" class="btn-icon pgrp-up" ' + disUp + ' data-idx="' + gIdx + '">' + ICONS.up + '</button>' +
+              '<button type="button" class="btn-icon pgrp-dn" ' + disDn + ' data-idx="' + gIdx + '">' + ICONS.down + '</button>' +
+              '<button type="button" class="btn-icon pgrp-edit" data-id="' + escapeHtml(grp.id) + '" style="color:var(--primary)">' + ICONS.edit + '</button>' +
+              '<button type="button" class="btn-icon pgrp-del" data-id="' + escapeHtml(grp.id) + '" style="color:#ef4444">' + ICONS.del + '</button>' +
+              '<span class="pgrp-arrow" style="color:#94a3b8; font-size:12px; margin-left:6px;">' + (isExpanded ? '▲' : '▼') + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="pgrp-body' + (isExpanded ? ' active' : '') + '">' +
+            chipsHtml +
+            addBindHtml +
+          '</div>';
+
+        container.appendChild(card);
       });
 
-      async function deleteProjectTpl(type, idx) {
-        const list = type === 'worker' ? workerProjects : pageProjects;
-        const item = list[idx];
-        if (!item || !confirm(\`确定删除全局项目 [\${item.name}] 吗？\`)) return;
-        list.splice(idx, 1);
+      container.querySelectorAll('.pgrp-header').forEach(h => {
+        h.addEventListener('click', function (e) {
+          if (e.target.closest('button') || e.target.tagName === 'INPUT') return;
+          const grpId = this.dataset.grpId;
+          const next = !collapseState.pgrpExpanded[grpId];
+          collapseState.pgrpExpanded[grpId] = next;
+          this.nextElementSibling.classList.toggle('active', next);
+          const ar = this.querySelector('.pgrp-arrow');
+          if (ar) ar.textContent = next ? '▲' : '▼';
+        });
+      });
+
+      container.querySelectorAll('.pgrp-select-all-cb').forEach(cb => {
+        cb.addEventListener('change', function (e) {
+          e.stopPropagation();
+          const grpId = this.dataset.grpId;
+          const card = this.closest('.pgrp-card');
+          const body = card.querySelector('.pgrp-body');
+          if (this.checked && body) {
+            collapseState.pgrpExpanded[grpId] = true;
+            body.classList.add('active');
+            const ar = card.querySelector('.pgrp-arrow');
+            if (ar) ar.textContent = '▲';
+          }
+          card.querySelectorAll('.pgrp-item-cb').forEach(icb => { icb.checked = this.checked; });
+        });
+      });
+
+      container.querySelectorAll('.pgrp-item-cb').forEach(icb => {
+        icb.addEventListener('change', function () {
+          const grpId = this.dataset.grpId;
+          const grp = projectGroups.find(g => g.id === grpId);
+          const selAll = this.closest('.pgrp-card').querySelector('.pgrp-select-all-cb');
+          if (grp && selAll) {
+            selAll.checked = isGroupAllSelectedInEditor(grp);
+          }
+        });
+      });
+
+      container.querySelectorAll('.unbind-x').forEach(x => {
+        x.addEventListener('click', async function (e) {
+          e.stopPropagation();
+          const grpId = this.dataset.grpId;
+          const type = this.dataset.type;
+          const projId = this.dataset.projId;
+          const grp = projectGroups.find(g => g.id === grpId);
+          if (!grp) return;
+          if (type === 'worker') grp.workerIds = (grp.workerIds || []).filter(id => id !== projId);
+          else grp.pageIds = (grp.pageIds || []).filter(id => id !== projId);
+          await saveGlobalProjectsToServer();
+          renderAll();
+        });
+      });
+
+      container.querySelectorAll('.pgrp-add-bind-btn').forEach(btn => {
+        btn.addEventListener('click', async function () {
+          const grpId = this.dataset.grpId;
+          const sel = this.previousElementSibling;
+          const val = sel ? sel.value : '';
+          if (!val) return alert('请先选择要绑定的项目');
+          const [type, projId] = val.split(':');
+          const grp = projectGroups.find(g => g.id === grpId);
+          if (!grp) return;
+          if (type === 'worker') {
+            if (!Array.isArray(grp.workerIds)) grp.workerIds = [];
+            if (!grp.workerIds.includes(projId)) grp.workerIds.push(projId);
+          } else {
+            if (!Array.isArray(grp.pageIds)) grp.pageIds = [];
+            if (!grp.pageIds.includes(projId)) grp.pageIds.push(projId);
+          }
+          collapseState.pgrpExpanded[grpId] = true;
+          await saveGlobalProjectsToServer();
+          renderAll();
+        });
+      });
+
+      container.querySelectorAll('.pgrp-up').forEach(b => b.addEventListener('click', async e => {
+        e.stopPropagation();
+        if (moveArrItem(projectGroups, parseInt(b.dataset.idx), -1)) { await saveGlobalProjectsToServer(); renderAll(); }
+      }));
+      container.querySelectorAll('.pgrp-dn').forEach(b => b.addEventListener('click', async e => {
+        e.stopPropagation();
+        if (moveArrItem(projectGroups, parseInt(b.dataset.idx), 1)) { await saveGlobalProjectsToServer(); renderAll(); }
+      }));
+      container.querySelectorAll('.pgrp-edit').forEach(b => b.addEventListener('click', e => {
+        e.stopPropagation();
+        openGroupEditorModal(b.dataset.id);
+      }));
+      container.querySelectorAll('.pgrp-del').forEach(b => b.addEventListener('click', async e => {
+        e.stopPropagation();
+        const grp = projectGroups.find(g => g.id === b.dataset.id);
+        if (!grp) return;
+        if (!confirm('确认删除分组“' + grp.name + '”？（仅删除分组绑定，不会删除组内项目）')) return;
+        projectGroups = projectGroups.filter(g => g.id !== b.dataset.id);
+        await saveGlobalProjectsToServer();
+        renderAll();
+      }));
+    }
+
+    // ==================== 新建/编辑项目分组弹窗 ====================
+    function openGroupEditorModal(groupId = null) {
+      editingGroupId = groupId;
+      const grp = groupId ? projectGroups.find(g => g.id === groupId) : null;
+      document.getElementById('groupEditorTitle').textContent = grp ? ('编辑项目分组: ' + grp.name) : '📦 新建项目分组';
+      document.getElementById('grpNameInput').value = grp ? (grp.name || '') : '';
+
+      const selW = grp ? (grp.workerIds || []) : [];
+      const selP = grp ? (grp.pageIds || []) : [];
+
+      const wBox = document.getElementById('grpWorkerSelectBox');
+      if (!workerProjects.length) {
+        wBox.innerHTML = '<div style="color:#94a3b8; font-size:12px;">暂无 Worker 项目</div>';
+      } else {
+        wBox.innerHTML = '<div class="attach-grid">' + workerProjects.map(w =>
+          '<label class="attach-item"><input type="checkbox" class="grp-ed-w-cb" value="' + escapeHtml(w.id) + '" ' + (selW.includes(w.id) ? 'checked' : '') + '> ' + escapeHtml(w.name) + '</label>'
+        ).join('') + '</div>';
+      }
+
+      const pBox = document.getElementById('grpPageSelectBox');
+      if (!pageProjects.length) {
+        pBox.innerHTML = '<div style="color:#94a3b8; font-size:12px;">暂无 Pages 项目</div>';
+      } else {
+        pBox.innerHTML = '<div class="attach-grid">' + pageProjects.map(p =>
+          '<label class="attach-item"><input type="checkbox" class="grp-ed-p-cb" value="' + escapeHtml(p.id) + '" ' + (selP.includes(p.id) ? 'checked' : '') + '> ' + escapeHtml(p.name) + '</label>'
+        ).join('') + '</div>';
+      }
+
+      document.getElementById('groupEditorModal').classList.add('active');
+    }
+
+    document.getElementById('btnAddProjectGroup').addEventListener('click', e => {
+      e.stopPropagation();
+      openGroupEditorModal(null);
+    });
+    document.getElementById('btnCancelGroupEditor').addEventListener('click', () => {
+      document.getElementById('groupEditorModal').classList.remove('active');
+    });
+
+    document.getElementById('btnSaveGroupEditor').addEventListener('click', async () => {
+      const name = document.getElementById('grpNameInput').value.trim();
+      if (!name) return alert('请填写分组名称');
+      const workerIds = Array.from(document.querySelectorAll('.grp-ed-w-cb:checked')).map(cb => cb.value);
+      const pageIds = Array.from(document.querySelectorAll('.grp-ed-p-cb:checked')).map(cb => cb.value);
+
+      if (editingGroupId) {
+        const idx = projectGroups.findIndex(g => g.id === editingGroupId);
+        if (idx >= 0) projectGroups[idx] = { ...projectGroups[idx], name, workerIds, pageIds };
+      } else {
+        const newId = 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        projectGroups.push({ id: newId, name, workerIds, pageIds });
+        collapseState.pgrpExpanded[newId] = true;
+      }
+
+      const res = await saveGlobalProjectsToServer();
+      if (res.success) {
+        document.getElementById('groupEditorModal').classList.remove('active');
+        setZoneExpanded('zoneGroupBody', true);
+        renderAll();
+      } else {
+        alert('保存分组失败');
+      }
+    });
+
+/* 缺省前缀下拉切换与设置弹窗逻辑 */
+    document.getElementById('sysDefaultPrefixSelect').addEventListener('change', async function () {
+      const selectedVal = ensureTrailingSlash(this.value);
+      sysDefaultPrefix = selectedVal;
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ defaultPrefix: selectedVal, prefixes: prefixList })
+      });
+      const data = await res.json();
+      if (!data.success) alert('切换前缀失败');
+    });
+
+    function renderPrefixManageList() {
+      const box = document.getElementById('prefixManageList');
+      box.innerHTML = '';
+      if (!draftPrefixes.length) {
+        box.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:12px; padding:12px;">暂无前缀，请在上方输入后点击“添加”。</div>';
+        return;
+      }
+      draftPrefixes.forEach((p, idx) => {
+        const row = document.createElement('div');
+        row.className = 'prefix-manage-row';
+        const disUp = idx === 0 ? 'disabled' : '';
+        const disDn = idx === draftPrefixes.length - 1 ? 'disabled' : '';
+        row.innerHTML =
+          '<input type="text" class="draft-prefix-input" data-idx="' + idx + '" value="' + escapeHtml(p) + '">' +
+          '<button type="button" class="btn-icon pm-up" ' + disUp + ' data-idx="' + idx + '" title="上移">' + ICONS.up + '</button>' +
+          '<button type="button" class="btn-icon pm-dn" ' + disDn + ' data-idx="' + idx + '" title="下移">' + ICONS.down + '</button>' +
+          '<button type="button" class="btn-icon pm-del" data-idx="' + idx + '" style="color:#ef4444" title="删除">' + ICONS.del + '</button>';
+        box.appendChild(row);
+      });
+
+      box.querySelectorAll('.draft-prefix-input').forEach(inp => {
+        inp.addEventListener('change', function () {
+          const i = parseInt(this.dataset.idx);
+          const norm = ensureTrailingSlash(this.value);
+          this.value = norm;
+          draftPrefixes[i] = norm;
+        });
+      });
+      box.querySelectorAll('.pm-up').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncDraftInputsFromDom();
+          if (moveArrItem(draftPrefixes, parseInt(btn.dataset.idx), -1)) renderPrefixManageList();
+        });
+      });
+      box.querySelectorAll('.pm-dn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncDraftInputsFromDom();
+          if (moveArrItem(draftPrefixes, parseInt(btn.dataset.idx), 1)) renderPrefixManageList();
+        });
+      });
+      box.querySelectorAll('.pm-del').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncDraftInputsFromDom();
+          draftPrefixes.splice(parseInt(btn.dataset.idx), 1);
+          renderPrefixManageList();
+        });
+      });
+    }
+
+    function syncDraftInputsFromDom() {
+      const inputs = document.querySelectorAll('#prefixManageList .draft-prefix-input');
+      if (inputs.length === draftPrefixes.length) {
+        draftPrefixes = Array.from(inputs).map(el => ensureTrailingSlash(el.value)).filter(Boolean);
+      }
+    }
+
+    document.getElementById('btnOpenPrefixModal').addEventListener('click', function (e) {
+      e.stopPropagation();
+      draftPrefixes = [...prefixList];
+      document.getElementById('newPrefixInput').value = '';
+      renderPrefixManageList();
+      document.getElementById('prefixModal').classList.add('active');
+    });
+
+    document.getElementById('btnAddPrefixItem').addEventListener('click', function () {
+      syncDraftInputsFromDom();
+      const raw = document.getElementById('newPrefixInput').value.trim();
+      if (!raw) return alert('请输入前缀地址');
+      const norm = ensureTrailingSlash(raw);
+      if (!draftPrefixes.includes(norm)) {
+        draftPrefixes.push(norm);
+      }
+      document.getElementById('newPrefixInput').value = '';
+      renderPrefixManageList();
+    });
+
+    document.getElementById('newPrefixInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('btnAddPrefixItem').click();
+      }
+    });
+
+    document.getElementById('btnCancelPrefixModal').addEventListener('click', () => {
+      document.getElementById('prefixModal').classList.remove('active');
+    });
+
+    document.getElementById('btnSavePrefixModal').addEventListener('click', async function () {
+      syncDraftInputsFromDom();
+      const cleaned = draftPrefixes.map(ensureTrailingSlash).filter(Boolean);
+      const nextDefault = cleaned.includes(sysDefaultPrefix) ? sysDefaultPrefix : (cleaned[0] || '');
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefixes: cleaned, defaultPrefix: nextDefault })
+      });
+      const data = await res.json();
+      if (data.success) {
+        prefixList = data.prefixes || cleaned;
+        sysDefaultPrefix = data.defaultPrefix ?? nextDefault;
+        renderPrefixDropdown();
+        document.getElementById('prefixModal').classList.remove('active');
+      } else {
+        alert('保存失败');
+      }
+    });
+
+    /* 备份恢复逻辑 */
+    document.getElementById('btnBackup').addEventListener('click', async () => {
+      if (!confirm('备份当前所有配置到 KV？')) return;
+      const data = await (await fetch('/api/accounts/backup', { method: 'POST' })).json();
+      alert(data.success ? '✅ 成功！文件名: ' + data.key : '❌ 失败');
+    });
+    document.getElementById('btnExport').addEventListener('click', () => window.location.href = '/api/accounts/export');
+    document.getElementById('btnShowRestore').addEventListener('click', async () => {
+      const data = await (await fetch('/api/accounts/backup')).json();
+      if (!data.success || !data.backups.length) return alert('未找到备份');
+      const sel = document.getElementById('backupSelect'); sel.innerHTML = '';
+      data.backups.sort().reverse().forEach(b => sel.appendChild(new Option(b, b)));
+      document.getElementById('restoreModal').classList.add('active');
+    });
+    document.getElementById('btnConfirmRestore').addEventListener('click', async () => {
+      const key = document.getElementById('backupSelect').value; if (!key || !confirm('将覆盖所有配置！确认？')) return;
+      const data = await (await fetch('/api/accounts/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })).json();
+      if (data.success) { alert('✅ 恢复成功'); document.getElementById('restoreModal').classList.remove('active'); loadAccounts(); }
+    });
+    document.getElementById('btnCancelRestore').addEventListener('click', () => document.getElementById('restoreModal').classList.remove('active'));
+    document.getElementById('btnImport').addEventListener('click', () => document.getElementById('importFile').click());
+    document.getElementById('importFile').addEventListener('change', function (e) {
+      const file = e.target.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async e => {
+        try {
+          const json = JSON.parse(e.target.result);
+          if (!confirm('将导入并覆盖配置！确认？')) return;
+          const data = await (await fetch('/api/accounts/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) })).json();
+          if (data.success) { alert('✅ 导入成功'); loadAccounts(); } else alert('❌ 失败');
+        } catch (err) { alert('⚠️ JSON 解析失败'); }
+        document.getElementById('importFile').value = '';
+      }; reader.readAsText(file);
+    });
+
+    // ==================== API Token 区 & 绑定的域名区 & 组项目域名选择器 ====================
+    function syncDraftTokensFromDom() {
+      const rows = document.querySelectorAll('#apiTokenList .tok-row-item');
+      if (rows.length !== draftTokens.length) return;
+      rows.forEach((row, idx) => {
+        draftTokens[idx].name = row.querySelector('.tok-name-inp').value.trim();
+        draftTokens[idx].value = row.querySelector('.tok-val-inp').value.trim();
+        draftTokens[idx].active = row.querySelector('.tok-radio').checked;
+      });
+      if (draftTokens.length > 0 && !draftTokens.some(t => t.active)) {
+        draftTokens[0].active = true;
+      }
+    }
+
+    function updateActiveTokenLabel() {
+      const lbl = document.getElementById('activeTokenNameLabel');
+      if (!lbl) return;
+      const act = draftTokens.find(t => t.active) || draftTokens[0];
+      lbl.textContent = '当前使用: ' + (act && act.name ? act.name : (act && act.value ? '未命名 Token' : '未设置'));
+    }
+
+    function renderApiTokenList() {
+      const box = document.getElementById('apiTokenList');
+      box.innerHTML = '';
+      updateActiveTokenLabel();
+      if (!draftTokens.length) {
+        box.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:6px 0;">暂无 API Token，请点击右上角“添加 Token”。</div>';
+        return;
+      }
+      draftTokens.forEach((tok, idx) => {
+        const row = document.createElement('div');
+        row.className = 'list-item-card tok-row-item';
+        const disUp = idx === 0 ? 'disabled' : '';
+        const disDn = idx === draftTokens.length - 1 ? 'disabled' : '';
+        row.innerHTML =
+          '<label style="display:flex; align-items:center; gap:3px; margin:0; font-size:12px; color:#1e293b; cursor:pointer; flex-shrink:0;" title="单选为使用">' +
+            '<input type="radio" name="activeTokenRadio" class="tok-radio" ' + (tok.active ? 'checked' : '') + '> 使用' +
+          '</label>' +
+          '<input type="text" class="tok-name-inp" placeholder="Token 名称" value="' + escapeHtml(tok.name || '') + '" style="flex:1.2; min-width:105px; padding:6px 8px; font-size:12px; background:#fff;">' +
+          '<div class="pwd-wrap" style="flex:2; min-width:140px;">' +
+            '<input type="password" class="tok-val-inp" placeholder="Token 值" value="' + escapeHtml(tok.value || '') + '" style="padding:6px 32px 6px 8px !important; font-size:12px; background:#fff;">' +
+            '<div class="pwd-toggle" onclick="togglePwd(this)">' + EYE_CLOSED + '</div>' +
+          '</div>' +
+          '<button type="button" class="btn-icon tok-up" ' + disUp + ' title="上移">' + ICONS.up + '</button>' +
+          '<button type="button" class="btn-icon tok-dn" ' + disDn + ' title="下移">' + ICONS.down + '</button>' +
+          '<button type="button" class="btn-icon tok-del" style="color:#ef4444" title="删除">' + ICONS.del + '</button>';
+
+        row.querySelector('.tok-radio').addEventListener('change', () => {
+          syncDraftTokensFromDom();
+          updateActiveTokenLabel();
+        });
+        row.querySelector('.tok-name-inp').addEventListener('input', () => {
+          syncDraftTokensFromDom();
+          updateActiveTokenLabel();
+        });
+        row.querySelector('.tok-up').addEventListener('click', () => {
+          syncDraftTokensFromDom();
+          if (moveArrItem(draftTokens, idx, -1)) renderApiTokenList();
+        });
+        row.querySelector('.tok-dn').addEventListener('click', () => {
+          syncDraftTokensFromDom();
+          if (moveArrItem(draftTokens, idx, 1)) renderApiTokenList();
+        });
+        row.querySelector('.tok-del').addEventListener('click', () => {
+          syncDraftTokensFromDom();
+          draftTokens.splice(idx, 1);
+          if (draftTokens.length > 0 && !draftTokens.some(t => t.active)) draftTokens[0].active = true;
+          renderApiTokenList();
+        });
+        box.appendChild(row);
+      });
+    }
+
+    document.getElementById('btnAddApiToken').addEventListener('click', (e) => {
+      e.preventDefault();
+      syncDraftTokensFromDom();
+      const makeActive = draftTokens.length === 0;
+      draftTokens.push({ id: 'tok_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), name: 'Token ' + (draftTokens.length + 1), value: '', active: makeActive });
+      renderApiTokenList();
+    });
+
+    function syncDraftBoundDomainsFromDom() {
+      const rows = document.querySelectorAll('#boundDomainList .dom-row-item');
+      if (rows.length !== draftBoundDomains.length) return;
+      rows.forEach((row, idx) => {
+        draftBoundDomains[idx].domain = row.querySelector('.dom-val-inp').value.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').toLowerCase();
+        draftBoundDomains[idx].show = row.querySelector('.dom-show-cb').checked;
+      });
+      const shownSet = new Set(draftBoundDomains.filter(d => d.show && d.domain).map(d => d.domain));
+      draftSelectedDomains = draftSelectedDomains.filter(d => shownSet.has(d));
+    }
+
+    function renderGroupDomainSelector() {
+      const box = document.getElementById('groupDomainSelectorBox');
+      const shownDomains = draftBoundDomains.filter(d => d.show && d.domain);
+      if (shownDomains.length === 0) {
+        box.innerHTML = '<div style="color:#94a3b8; font-size:12px;">暂无设置为“显示”的绑定域名。请先在“账户信息 -> 绑定的域名区”中添加并勾选“显示”。</div>';
+        return;
+      }
+      box.innerHTML = '<div class="attach-grid">' + shownDomains.map(d => {
+        const isUsed = draftSelectedDomains.includes(d.domain);
+        return '<label class="attach-item" style="justify-content:space-between;">' +
+          '<span style="display:flex; align-items:center; min-width:0;">' +
+            '<input type="checkbox" class="grp-use-dom-cb" value="' + escapeHtml(d.domain) + '" ' + (isUsed ? 'checked' : '') + '>' +
+            '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(d.domain) + '</span>' +
+          '</span>' +
+          '<span class="tag-pill ' + (isUsed ? 'domain' : '') + '" style="margin:0; font-size:10px;">' + (isUsed ? '使用' : '备用') + '</span>' +
+        '</label>';
+      }).join('') + '</div>';
+
+      box.querySelectorAll('.grp-use-dom-cb').forEach(cb => {
+        cb.addEventListener('change', function () {
+          const val = this.value;
+          if (this.checked) {
+            if (!draftSelectedDomains.includes(val)) draftSelectedDomains.push(val);
+          } else {
+            draftSelectedDomains = draftSelectedDomains.filter(x => x !== val);
+          }
+          renderGroupDomainSelector();
+        });
+      });
+    }
+
+    function renderBoundDomainList() {
+      const box = document.getElementById('boundDomainList');
+      box.innerHTML = '';
+      if (!draftBoundDomains.length) {
+        box.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:6px 0;">暂无绑定域名，请点击右上角“添加域名”。</div>';
+        renderGroupDomainSelector();
+        return;
+      }
+      draftBoundDomains.forEach((domObj, idx) => {
+        const row = document.createElement('div');
+        row.className = 'list-item-card dom-row-item';
+        const disUp = idx === 0 ? 'disabled' : '';
+        const disDn = idx === draftBoundDomains.length - 1 ? 'disabled' : '';
+        row.innerHTML =
+          '<label style="display:flex; align-items:center; gap:3px; margin:0; font-size:12px; color:#1e293b; cursor:pointer; flex-shrink:0;" title="勾选后在组项目域名中可选">' +
+            '<input type="checkbox" class="dom-show-cb" ' + (domObj.show ? 'checked' : '') + '> 显示' +
+          '</label>' +
+          '<input type="text" class="dom-val-inp" placeholder="例如：example.com" value="' + escapeHtml(domObj.domain || '') + '" style="flex:2; min-width:140px; padding:6px 8px; font-size:12px; background:#fff;">' +
+          '<button type="button" class="btn-icon dom-up" ' + disUp + ' title="上移">' + ICONS.up + '</button>' +
+          '<button type="button" class="btn-icon dom-dn" ' + disDn + ' title="下移">' + ICONS.down + '</button>' +
+          '<button type="button" class="btn-icon dom-del" style="color:#ef4444" title="删除">' + ICONS.del + '</button>';
+
+        row.querySelector('.dom-show-cb').addEventListener('change', () => {
+          syncDraftBoundDomainsFromDom();
+          renderGroupDomainSelector();
+        });
+        row.querySelector('.dom-val-inp').addEventListener('change', () => {
+          syncDraftBoundDomainsFromDom();
+          renderGroupDomainSelector();
+        });
+        row.querySelector('.dom-up').addEventListener('click', () => {
+          syncDraftBoundDomainsFromDom();
+          if (moveArrItem(draftBoundDomains, idx, -1)) renderBoundDomainList();
+        });
+        row.querySelector('.dom-dn').addEventListener('click', () => {
+          syncDraftBoundDomainsFromDom();
+          if (moveArrItem(draftBoundDomains, idx, 1)) renderBoundDomainList();
+        });
+        row.querySelector('.dom-del').addEventListener('click', () => {
+          syncDraftBoundDomainsFromDom();
+          draftBoundDomains.splice(idx, 1);
+          renderBoundDomainList();
+        });
+        box.appendChild(row);
+      });
+      renderGroupDomainSelector();
+    }
+
+    document.getElementById('btnAddBoundDomain').addEventListener('click', (e) => {
+      e.preventDefault();
+      syncDraftBoundDomainsFromDom();
+      draftBoundDomains.push({ id: 'dom_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), domain: '', show: false });
+      renderBoundDomainList();
+    });
+
+    function buildProjKvRow(binding = '', name = '', action = 'keep') {
+      const div = document.createElement('div');
+      div.className = 'kv-row-item';
+      div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+      div.innerHTML = `
+        <input type="text" class="k-bind" placeholder="KV变量(如KV)" value="${escapeHtml(binding)}" style="flex:2; padding:6px; font-size:12px;">
+        <input type="text" class="k-repo" placeholder="KV仓库名" value="${escapeHtml(name)}" style="flex:3; padding:6px; font-size:12px;">
+        <select class="k-act" style="flex:1; padding:6px; font-size:12px;">
+          <option value="keep" ${action === 'keep' ? 'selected' : ''}>保留</option>
+          <option value="clear" ${action === 'clear' ? 'selected' : ''}>清空</option>
+        </select>
+        <span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
+      `;
+      div.querySelector('.r-kv').addEventListener('click', () => div.remove());
+      document.getElementById('projKvList').appendChild(div);
+    }
+    document.getElementById('btnAddProjKv').addEventListener('click', (e) => {
+      e.preventDefault();
+      buildProjKvRow();
+    });
+
+    function buildEnvRow(containerId, name = '', value = '', action = 'keep') {
+      const div = document.createElement('div');
+      div.className = 'env-row-item';
+      div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+      div.innerHTML = `
+        <input type="text" class="e-name" placeholder="变量名" value="${escapeHtml(name)}" style="flex:2; padding:6px; font-size:12px;">
+        <input type="text" class="e-val" placeholder="变量值" value="${escapeHtml(value)}" style="flex:3; padding:6px; font-size:12px;">
+        <select class="e-act" style="flex:1; padding:6px; font-size:12px;">
+          <option value="keep" ${action === 'keep' ? 'selected' : ''}>保留</option>
+          <option value="replace" ${action === 'replace' ? 'selected' : ''}>替换</option>
+        </select>
+        <span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
+      `;
+      div.querySelector('.r-env').addEventListener('click', () => div.remove());
+      document.getElementById(containerId).appendChild(div);
+    }
+    document.getElementById('btnAddAccEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('accEnvList'); });
+    document.getElementById('btnAddProjEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('projEnvList'); });
+
+    function syncAttachGroupCheckboxes() {
+      document.querySelectorAll('#attachGroupBox .att-grp-block').forEach(block => {
+        const grpCb = block.querySelector('.att-grp-cb');
+        const itemCbs = Array.from(block.querySelectorAll('.att-grp-item-cb'));
+        if (grpCb && itemCbs.length > 0) {
+          grpCb.checked = itemCbs.every(c => c.checked);
+        }
+      });
+    }
+
+    function renderAttachGroupBox(selectedWorkers = [], selectedPages = []) {
+      const box = document.getElementById('attachGroupBox');
+      box.innerHTML = '';
+      const validGroups = (projectGroups || []).filter(g => {
+        const w = (g.workerIds || []).map(id => workerProjects.find(x => x.id === id)).filter(Boolean);
+        const p = (g.pageIds || []).map(id => pageProjects.find(x => x.id === id)).filter(Boolean);
+        return w.length > 0 || p.length > 0;
+      });
+      if (validGroups.length === 0) {
+        box.innerHTML = '<div style="color:#94a3b8; font-size:12px;">暂无已绑定项目的分组</div>';
+        return;
+      }
+
+      validGroups.forEach(g => {
+        const wList = (g.workerIds || []).map(id => workerProjects.find(x => x.id === id)).filter(Boolean);
+        const pList = (g.pageIds || []).map(id => pageProjects.find(x => x.id === id)).filter(Boolean);
+
+        const block = document.createElement('div');
+        block.className = 'att-grp-block';
+
+        let itemsHtml = '<div class="attach-grid">';
+        wList.forEach(w => {
+          const chk = selectedWorkers.includes(w.id) ? 'checked' : '';
+          itemsHtml += '<label class="attach-item"><input type="checkbox" class="att-grp-item-cb" data-type="worker" value="' + escapeHtml(w.id) + '" ' + chk + '> 🚀 ' + escapeHtml(w.name) + '</label>';
+        });
+        pList.forEach(p => {
+          const chk = selectedPages.includes(p.id) ? 'checked' : '';
+          itemsHtml += '<label class="attach-item"><input type="checkbox" class="att-grp-item-cb" data-type="page" value="' + escapeHtml(p.id) + '" ' + chk + '> 📄 ' + escapeHtml(p.name) + '</label>';
+        });
+        itemsHtml += '</div>';
+
+        block.innerHTML =
+          '<div class="att-grp-header">' +
+            '<span style="display:flex; align-items:center; gap:4px;"><input type="checkbox" class="att-grp-cb" data-grp-id="' + escapeHtml(g.id) + '"> 📦 ' + escapeHtml(g.name) + ' (' + (wList.length + pList.length) + ')</span>' +
+            '<span class="att-grp-arrow" style="color:#94a3b8; font-size:11px;">▼</span>' +
+          '</div>' +
+          '<div class="att-grp-body">' + itemsHtml + '</div>';
+
+        box.appendChild(block);
+      });
+
+      box.querySelectorAll('.att-grp-header').forEach(h => {
+        h.addEventListener('click', function (e) {
+          if (e.target.tagName === 'INPUT') return;
+          const body = this.nextElementSibling;
+          const next = !body.classList.contains('active');
+          body.classList.toggle('active', next);
+          this.querySelector('.att-grp-arrow').textContent = next ? '▲' : '▼';
+        });
+      });
+
+      box.querySelectorAll('.att-grp-cb').forEach(cb => {
+        cb.addEventListener('change', function (e) {
+          e.stopPropagation();
+          const block = this.closest('.att-grp-block');
+          const body = block.querySelector('.att-grp-body');
+          if (this.checked && body) {
+            body.classList.add('active');
+            block.querySelector('.att-grp-arrow').textContent = '▲';
+          }
+          block.querySelectorAll('.att-grp-item-cb').forEach(icb => {
+            icb.checked = this.checked;
+            const targetBox = icb.dataset.type === 'worker' ? document.getElementById('attachWorkerBox') : document.getElementById('attachPageBox');
+            const mirror = targetBox.querySelector('input[type="checkbox"][value="' + icb.value + '"]');
+            if (mirror) mirror.checked = this.checked;
+          });
+        });
+      });
+
+      box.querySelectorAll('.att-grp-item-cb').forEach(icb => {
+        icb.addEventListener('change', function () {
+          const targetBox = this.dataset.type === 'worker' ? document.getElementById('attachWorkerBox') : document.getElementById('attachPageBox');
+          const mirror = targetBox.querySelector('input[type="checkbox"][value="' + this.value + '"]');
+          if (mirror) mirror.checked = this.checked;
+          syncAttachGroupCheckboxes();
+        });
+      });
+    }
+
+    function renderSingleAttachBox(boxId, list, selectedIds, cbClass, emptyText) {
+      const box = document.getElementById(boxId);
+      box.innerHTML = '';
+      if (!list || list.length === 0) {
+        box.innerHTML = '<div style="color:#94a3b8; font-size:12px;">' + emptyText + '</div>';
+        return;
+      }
+
+      const visibleList = list.filter(item => item.show !== false);
+      const hiddenList = list.filter(item => item.show === false);
+
+      if (visibleList.length > 0) {
+        const grid = document.createElement('div');
+        grid.className = 'attach-grid';
+        grid.innerHTML = visibleList.map(item => {
+          const checked = selectedIds.includes(item.id) ? 'checked' : '';
+          return '<label class="attach-item"><input type="checkbox" class="' + cbClass + '" value="' + escapeHtml(item.id) + '" ' + checked + '> ' + escapeHtml(item.name) + '</label>';
+        }).join('');
+        box.appendChild(grid);
+      } else {
+        const tip = document.createElement('div');
+        tip.style.cssText = 'color:#94a3b8; font-size:12px; margin-bottom:4px;';
+        tip.textContent = '暂无启用显示的项目';
+        box.appendChild(tip);
+      }
+
+      if (hiddenList.length > 0) {
+        const wrap = document.createElement('div');
+        wrap.className = 'hidden-proj-wrapper';
+        wrap.style.marginTop = visibleList.length > 0 ? '8px' : '0';
+
+        const header = document.createElement('div');
+        header.className = 'hidden-proj-header';
+        header.innerHTML = '<span>🙈 隐藏的项目 (' + hiddenList.length + ')</span><span class="h-arrow">▼</span>';
+
+        const body = document.createElement('div');
+        body.className = 'hidden-proj-body';
+        const hGrid = document.createElement('div');
+        hGrid.className = 'attach-grid';
+        hGrid.innerHTML = hiddenList.map(item => {
+          const checked = selectedIds.includes(item.id) ? 'checked' : '';
+          return '<label class="attach-item"><input type="checkbox" class="' + cbClass + '" value="' + escapeHtml(item.id) + '" ' + checked + '> <span style="color:#94a3b8;">' + escapeHtml(item.name) + '</span></label>';
+        }).join('');
+        body.appendChild(hGrid);
+
+        header.addEventListener('click', () => {
+          const next = !body.classList.contains('active');
+          body.classList.toggle('active', next);
+          header.querySelector('.h-arrow').textContent = next ? '▲' : '▼';
+        });
+
+        wrap.appendChild(header);
+        wrap.appendChild(body);
+        box.appendChild(wrap);
+      }
+
+      box.querySelectorAll('.' + cbClass).forEach(cb => {
+        cb.addEventListener('change', function () {
+          const grpType = cbClass === 'att-w-cb' ? 'worker' : 'page';
+          const mirror = document.querySelector('#attachGroupBox .att-grp-item-cb[data-type="' + grpType + '"][value="' + this.value + '"]');
+          if (mirror) mirror.checked = this.checked;
+          syncAttachGroupCheckboxes();
+        });
+      });
+    }
+
+    function renderAttachGrids(selectedWorkers = [], selectedPages = []) {
+      renderSingleAttachBox('attachWorkerBox', workerProjects, selectedWorkers, 'att-w-cb', '请先在 Worker 项目区添加项目');
+      renderSingleAttachBox('attachPageBox', pageProjects, selectedPages, 'att-p-cb', '请先在 Pages 项目区添加项目');
+      renderAttachGroupBox(selectedWorkers, selectedPages);
+      syncAttachGroupCheckboxes();
+    }
+
+    /* 第一区：服务器组新增/编辑弹窗 */
+    function openAddAccount() {
+      editingIdentifier = null;
+      resetModalCollapsesToDefaultCollapsed();
+      document.getElementById('modalTitle').textContent = '添加服务器组';
+      document.getElementById('editIdentifier').value = '';
+      document.getElementById('editDescription').value = '';
+      document.getElementById('editCfAccount').value = '';
+      document.getElementById('editCfPassword').value = '';
+      document.getElementById('editEmailPassword').value = '';
+      document.getElementById('editAccountId').value = '';
+      document.getElementById('editApiKey').value = '';
+      draftTokens = [];
+      draftBoundDomains = [];
+      draftSelectedDomains = [];
+      renderApiTokenList();
+      renderBoundDomainList();
+      document.getElementById('editCfDomain').checked = false;
+      document.getElementById('accEnvList').innerHTML = '';
+      document.getElementById('editAccountShow').checked = true;
+      renderAttachGrids([], []);
+      document.getElementById('editModal').classList.add('active');
+    }
+
+    function openEditAccount(id) {
+      const acc = accounts.find(a => a.identifier === id); if (!acc) return;
+      editingIdentifier = id;
+      resetModalCollapsesToDefaultCollapsed();
+      document.getElementById('modalTitle').textContent = '编辑服务器组: ' + id;
+      document.getElementById('editIdentifier').value = acc.identifier || '';
+      document.getElementById('editDescription').value = acc.description || '';
+      document.getElementById('editCfAccount').value = acc.cfAccount || '';
+      document.getElementById('editCfPassword').value = acc.cfPassword || '';
+      document.getElementById('editEmailPassword').value = acc.emailPassword || '';
+      document.getElementById('editAccountId').value = acc.accountId || '';
+      document.getElementById('editApiKey').value = acc.apiKey || '';
+
+      if (Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0) {
+        draftTokens = acc.apiTokens.map((t, idx) => ({
+          id: t.id || ('tok_' + idx),
+          name: t.name || ('Token ' + (idx + 1)),
+          value: t.value || '',
+          active: t.active === true
+        }));
+        if (!draftTokens.some(t => t.active)) draftTokens[0].active = true;
+      } else if (acc.token) {
+        draftTokens = [{ id: 'tok_0', name: '默认 Token', value: acc.token, active: true }];
+      } else {
+        draftTokens = [];
+      }
+
+      if (Array.isArray(acc.customDomains) && acc.customDomains.length > 0) {
+        draftBoundDomains = acc.customDomains.map((d, idx) => ({
+          id: d.id || ('dom_' + idx),
+          domain: d.domain || '',
+          show: d.show === true
+        }));
+      } else if (acc.domain) {
+        draftBoundDomains = String(acc.domain).split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map((d, idx) => ({
+          id: 'dom_leg_' + idx,
+          domain: d,
+          show: true
+        }));
+      } else {
+        draftBoundDomains = [];
+      }
+
+      const shownSet = new Set(draftBoundDomains.filter(d => d.show && d.domain).map(d => d.domain));
+      if (Array.isArray(acc.selectedDomains)) {
+        draftSelectedDomains = acc.selectedDomains.map(s => String(s || '').trim().toLowerCase()).filter(d => shownSet.has(d));
+      } else {
+        draftSelectedDomains = Array.from(shownSet);
+      }
+
+      renderApiTokenList();
+      renderBoundDomainList();
+
+      document.getElementById('editCfDomain').checked = acc.cfDomain === true;
+
+      document.getElementById('accEnvList').innerHTML = '';
+      (acc.envs || []).forEach(e => buildEnvRow('accEnvList', e.name, e.value, e.action));
+
+      document.getElementById('editAccountShow').checked = acc.show !== false;
+      renderAttachGrids(acc.attachedWorkers || [], acc.attachedPages || []);
+      document.getElementById('editModal').classList.add('active');
+    }
+
+    document.getElementById('btnAddAccount').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openAddAccount();
+    });
+    document.getElementById('btnCancel').addEventListener('click', () => document.getElementById('editModal').classList.remove('active'));
+
+    document.getElementById('btnSave').addEventListener('click', async () => {
+      syncDraftTokensFromDom();
+      syncDraftBoundDomainsFromDom();
+
+      const identifier = document.getElementById('editIdentifier').value.trim();
+      const description = document.getElementById('editDescription').value.trim();
+      const cfAccount = document.getElementById('editCfAccount').value.trim();
+      const cfPassword = document.getElementById('editCfPassword').value;
+      const emailPassword = document.getElementById('editEmailPassword').value;
+      const accountId = document.getElementById('editAccountId').value.trim();
+      const apiKey = document.getElementById('editApiKey').value;
+
+      const cleanedTokens = draftTokens.filter(t => t.name || t.value);
+      if (cleanedTokens.length > 0 && !cleanedTokens.some(t => t.active)) cleanedTokens[0].active = true;
+      const activeTokObj = cleanedTokens.find(t => t.active) || cleanedTokens[0];
+      const token = activeTokObj ? activeTokObj.value : '';
+
+      const cleanedDomains = draftBoundDomains.filter(d => d.domain);
+      const shownDomSet = new Set(cleanedDomains.filter(d => d.show).map(d => d.domain));
+      const selectedDomains = Array.from(new Set(draftSelectedDomains.filter(d => shownDomSet.has(d))));
+      const domainSummary = selectedDomains.join(', ');
+
+      const cfDomain = document.getElementById('editCfDomain').checked;
+      if (!identifier || !accountId || !token) return alert('组标识名称、Account ID 和 API Token 不能为空');
+
+      const getEnvs = (cid) => Array.from(document.querySelectorAll('#' + cid + ' .env-row-item')).map(el => ({
+        name: el.querySelector('.e-name').value.trim(),
+        value: el.querySelector('.e-val').value.trim(),
+        action: el.querySelector('.e-act').value
+      })).filter(i => i.name);
+
+      const wSet = new Set(Array.from(document.querySelectorAll('.att-w-cb:checked')).map(cb => cb.value));
+      const pSet = new Set(Array.from(document.querySelectorAll('.att-p-cb:checked')).map(cb => cb.value));
+      document.querySelectorAll('#attachGroupBox .att-grp-item-cb:checked').forEach(cb => {
+        if (cb.dataset.type === 'worker') wSet.add(cb.value);
+        else pSet.add(cb.value);
+      });
+
+      const payload = {
+        originalIdentifier: editingIdentifier || '',
+        identifier,
+        description,
+        cfAccount,
+        cfPassword,
+        emailPassword,
+        accountId,
+        apiKey,
+        apiTokens: cleanedTokens,
+        token,
+        customDomains: cleanedDomains,
+        selectedDomains,
+        domain: domainSummary,
+        cfDomain,
+        show: document.getElementById('editAccountShow').checked,
+        envs: getEnvs('accEnvList'),
+        attachedWorkers: Array.from(wSet),
+        attachedPages: Array.from(pSet)
+      };
+
+      const data = await (await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })).json();
+      if (data.success) {
+        document.getElementById('editModal').classList.remove('active');
+        setZoneExpanded('zone1Body', true);
+        loadAccounts();
+      } else alert(data.error || '保存失败');
+    });
+
+    /* 第二区 & 第三区：全局项目新增/编辑弹窗 */
+    function getCurrentBoundGroupIdsForModal() {
+      if (Array.isArray(pendingGroupIdsForCurrentProj)) return [...pendingGroupIdsForCurrentProj];
+      if (!editingProjId) return [];
+      return projectGroups
+        .filter(g => (editingProjType === 'worker' ? (g.workerIds || []).includes(editingProjId) : (g.pageIds || []).includes(editingProjId)))
+        .map(g => g.id);
+    }
+
+    function openProjModal(type, projId = null) {
+      editingProjType = type;
+      editingProjId = projId;
+      pendingGroupIdsForCurrentProj = null;
+      const isWorker = type === 'worker';
+      document.getElementById('projModalTitle').textContent = (projId ? '编辑 ' : '新增 ') + (isWorker ? 'Worker 项目' : 'Pages 项目');
+      document.getElementById('pUrlLabel').textContent = isWorker ? '代码源地址 (JS URL 或相对路径)' : 'ZIP 文件地址 (ZIP URL 或相对路径)';
+      document.getElementById('pSubdomainWrap').style.display = 'block';
+      document.getElementById('pSubdomainLabel').textContent = '项目子域名设置（可选）';
+      document.getElementById('projKvList').innerHTML = '';
+      document.getElementById('projEnvList').innerHTML = '';
+
+      if (projId) {
+        const list = isWorker ? workerProjects : pageProjects;
+        const proj = list.find(p => p.id === projId);
+        if (proj) {
+          document.getElementById('pName').value = proj.name || '';
+          const kvItems = getProjectKvList(proj);
+          if (kvItems.length > 0) {
+            kvItems.forEach(k => buildProjKvRow(k.binding, k.name, k.action));
+          } else {
+            buildProjKvRow();
+          }
+          document.getElementById('pCodeUrl').value = proj.codeUrl || '';
+          document.getElementById('pSubdomain').value = proj.subdomain || '';
+          document.getElementById('pShow').checked = proj.show !== false;
+          (proj.envs || []).forEach(e => buildEnvRow('projEnvList', e.name, e.value, e.action));
+        }
+      } else {
+        document.getElementById('pName').value = '';
+        buildProjKvRow();
+        document.getElementById('pCodeUrl').value = '';
+        document.getElementById('pSubdomain').value = '';
+        document.getElementById('pShow').checked = true;
+      }
+      document.getElementById('projModal').classList.add('active');
+    }
+
+    document.getElementById('btnAddGlobalWorker').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openProjModal('worker', null);
+    });
+    document.getElementById('btnAddGlobalPage').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openProjModal('page', null);
+    });
+    document.getElementById('btnCancelProj').addEventListener('click', () => {
+      pendingGroupIdsForCurrentProj = null;
+      document.getElementById('projModal').classList.remove('active');
+    });
+
+    function renderBindGroupChecklist(selectedGroupIds) {
+      const box = document.getElementById('bindGroupChecklist');
+      if (!projectGroups.length) {
+        box.innerHTML = '<div style="color:#94a3b8; font-size:12px;">暂无分组，请在上方输入名称并点击“新建并勾选”。</div>';
+        return;
+      }
+      box.innerHTML = '<div class="attach-grid">' + projectGroups.map(g => {
+        const chk = selectedGroupIds.includes(g.id) ? 'checked' : '';
+        return '<label class="attach-item"><input type="checkbox" class="bind-grp-cb" value="' + escapeHtml(g.id) + '" ' + chk + '> 📦 ' + escapeHtml(g.name) + '</label>';
+      }).join('') + '</div>';
+    }
+
+    document.getElementById('btnBindProjectGroup').addEventListener('click', () => {
+      const currentSelected = getCurrentBoundGroupIdsForModal();
+      document.getElementById('newBindGroupNameInput').value = '';
+      renderBindGroupChecklist(currentSelected);
+      document.getElementById('bindGroupModal').classList.add('active');
+    });
+
+    document.getElementById('btnCreateAndCheckGroup').addEventListener('click', () => {
+      const gName = document.getElementById('newBindGroupNameInput').value.trim();
+      if (!gName) return alert('请输入新分组名称');
+      let existing = projectGroups.find(g => g.name === gName);
+      if (!existing) {
+        existing = { id: 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), name: gName, workerIds: [], pageIds: [] };
+        projectGroups.push(existing);
+      }
+      const checkedIds = Array.from(document.querySelectorAll('.bind-grp-cb:checked')).map(cb => cb.value);
+      if (!checkedIds.includes(existing.id)) checkedIds.push(existing.id);
+      document.getElementById('newBindGroupNameInput').value = '';
+      renderBindGroupChecklist(checkedIds);
+    });
+
+    document.getElementById('btnCancelBindGroup').addEventListener('click', () => {
+      document.getElementById('bindGroupModal').classList.remove('active');
+    });
+
+    document.getElementById('btnConfirmBindGroup').addEventListener('click', () => {
+      pendingGroupIdsForCurrentProj = Array.from(document.querySelectorAll('.bind-grp-cb:checked')).map(cb => cb.value);
+      document.getElementById('bindGroupModal').classList.remove('active');
+    });
+
+    document.getElementById('btnSaveProj').addEventListener('click', async () => {
+      const name = document.getElementById('pName').value.trim();
+      if (!name) return alert('项目名称不能为空');
+
+      const kvs = Array.from(document.querySelectorAll('#projKvList .kv-row-item')).map(el => ({
+        binding: el.querySelector('.k-bind').value.trim(),
+        name: el.querySelector('.k-repo').value.trim(),
+        action: el.querySelector('.k-act').value
+      })).filter(i => i.name || i.binding);
+
+      const firstKv = kvs[0] || { binding: '', name: '', action: 'keep' };
+
+      const envs = Array.from(document.querySelectorAll('#projEnvList .env-row-item')).map(el => ({
+        name: el.querySelector('.e-name').value.trim(),
+        value: el.querySelector('.e-val').value.trim(),
+        action: el.querySelector('.e-act').value
+      })).filter(i => i.name);
+
+      const isWorker = editingProjType === 'worker';
+      const finalId = editingProjId || ((isWorker ? 'w_' : 'p_') + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      const itemObj = {
+        id: finalId,
+        name,
+        kvs,
+        kvBinding: firstKv.binding,
+        kvName: firstKv.name,
+        kvAction: firstKv.action,
+        codeUrl: document.getElementById('pCodeUrl').value.trim(),
+        subdomain: document.getElementById('pSubdomain').value.trim(),
+        envs,
+        show: document.getElementById('pShow').checked
+      };
+
+      const targetList = isWorker ? workerProjects : pageProjects;
+      if (editingProjId) {
+        const idx = targetList.findIndex(p => p.id === editingProjId);
+        if (idx >= 0) targetList[idx] = itemObj;
+      } else {
+        targetList.push(itemObj);
+      }
+
+      if (Array.isArray(pendingGroupIdsForCurrentProj)) {
+        const targetSet = new Set(pendingGroupIdsForCurrentProj);
         projectGroups.forEach(g => {
-          if (type === 'worker') g.workerIds = (g.workerIds || []).filter(id => id !== item.id);
-          else g.pageIds = (g.pageIds || []).filter(id => id !== item.id);
+          const arrKey = isWorker ? 'workerIds' : 'pageIds';
+          if (!Array.isArray(g[arrKey])) g[arrKey] = [];
+          g[arrKey] = g[arrKey].filter(id => id !== finalId);
+          if (targetSet.has(g.id)) {
+            g[arrKey].push(finalId);
+          }
         });
-        await saveGlobalProjectsToServer();
-        renderGlobalProjectsList();
       }
 
-      // ==================== 备份与导出逻辑 ====================
-      document.getElementById('btnBackup').addEventListener('click', () => { document.getElementById('backupModal').classList.add('active'); loadCloudBackups(); });
-      document.querySelector('.closeBackupBtn').addEventListener('click', () => document.getElementById('backupModal').classList.remove('active'));
-
-      async function loadCloudBackups() {
-        const listEl = document.getElementById('cloudBackupsList');
-        listEl.innerHTML = '查询中...';
-        const res = await fetch('/api/accounts/backup');
-        const data = await res.json();
-        if (data.success && data.backups.length > 0) {
-          listEl.innerHTML = data.backups.map(k => \`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);"><span style="font-size:12px;">\${k}</span><button class="btn-primary btn-sm res-btn" data-key="\${k}" style="background:#f59e0b;">还原</button></div>\`).join('');
-          listEl.querySelectorAll('.res-btn').forEach(b => b.addEventListener('click', async function () {
-            if (!confirm(\`覆盖当前数据并还原 [\${this.dataset.key}]？\`)) return;
-            await fetch('/api/accounts/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: this.dataset.key }) });
-            alert('还原成功！'); document.getElementById('backupModal').classList.remove('active'); loadData();
-          }));
-        } else listEl.innerHTML = '<p style="font-size:12px;color:var(--text-light);text-align:center;">暂无云端备份</p>';
+      const res = await saveGlobalProjectsToServer();
+      if (res.success) {
+        pendingGroupIdsForCurrentProj = null;
+        document.getElementById('projModal').classList.remove('active');
+        setZoneExpanded(isWorker ? 'zone2Body' : 'zone3Body', true);
+        renderAll();
+      } else {
+        alert('保存失败');
       }
+    });
 
-      document.getElementById('btnCreateCloudBackup').addEventListener('click', async () => {
-        const res = await fetch('/api/accounts/backup', { method: 'POST' });
-        const data = await res.json();
-        if (data.success) { alert(\`备份成功: \${data.key}\`); loadCloudBackups(); } else alert(data.error);
-      });
-
-      document.getElementById('btnExportJson').addEventListener('click', () => { window.location.href = '/api/accounts/export'; });
-      document.getElementById('btnImportJson').addEventListener('click', async () => {
-        const f = document.getElementById('importFileInput').files[0];
-        if (!f) return alert('请先选择 JSON 文件');
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-          try {
-            const json = JSON.parse(e.target.result);
-            const res = await fetch('/api/accounts/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) });
-            if ((await res.json()).success) { alert('导入成功！'); document.getElementById('backupModal').classList.remove('active'); loadData(); }
-          } catch { alert('JSON 格式解析失败'); }
-        };
-        reader.readAsText(f);
-      });
-
-      loadData();
-    })();
+    loadAccounts();
   </script>
 </body></html>`;
 }
 
 // ==================== 部署记录页面 ====================
 function getRecordsPage() {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <style>${GLOBAL_STYLE}
-    .header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px; }
-    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
-    .toolbar input, .toolbar select { width: auto; flex: 1; min-width: 140px; padding: 8px 12px; font-size: 13px; }
-    .btn-sm { padding: 8px 14px; font-size: 13px; border-radius: 6px; }
-    .btn-export-xlsx { background: #10b981; color: #fff; }
-    .btn-export-xlsx:hover { background: #059669; }
-    .btn-export-json { background: #3b82f6; color: #fff; }
-    .btn-export-json:hover { background: #2563eb; }
-
-    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
-    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    th { background: #f8fafc; color: #475569; font-weight: 600; white-space: nowrap; }
-    tr:last-child td { border-bottom: none; }
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .filter-group { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; }
+    .filter-group input, .filter-group select { width: auto; min-width: 130px; padding: 8px 12px; }
+    .legend-bar { display: flex; gap: 16px; align-items: center; font-size: 12px; color: #64748b; margin-bottom: 12px; flex-wrap: wrap; }
+    .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 1240px; }
+    th, td { padding: 10px 10px; border-bottom: 1px solid #f1f5f9; text-align: left; vertical-align: top; word-break: break-all; }
+    th { background: #f8fafc; color: #334155; font-weight: 600; white-space: nowrap; }
     tr:hover td { background: #fafbfc; }
-
-    .badge { display: inline-block; padding: 2px 7px; font-size: 11px; border-radius: 4px; font-weight: 500; white-space: nowrap; }
-    .badge-ok { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
-    .badge-fail { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
-    .badge-w { background: #fff7ed; color: #ea580c; border: 1px solid #ffedd5; }
-    .badge-p { background: #eff6ff; color: #2563eb; border: 1px solid #dbeafe; }
-
-    .kv-chip { display: inline-block; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 2px 6px; margin: 2px 0; font-size: 11px; }
-    .kv-chip-new { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
-    .env-chip { display: inline-block; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 2px 6px; margin: 2px 0; font-size: 11px; }
-    .env-chip-new { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
-
-    .url-cell { max-width: 190px; word-break: break-all; color: #334155; }
-    .domain-link { color: #2563eb; text-decoration: none; word-break: break-all; display: block; margin-bottom: 2px; }
-    .domain-link:hover { text-decoration: underline; }
-    .stats-bar { font-size: 12px; color: var(--text-light); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 500; white-space: nowrap; }
+    .badge-ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .badge-err { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+    .badge-w { background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }
+    .badge-p { background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe; }
+    .item-line { line-height: 1.55; margin-bottom: 2px; }
+    .item-line:last-child { margin-bottom: 0; }
+    .cfg-new { color: #047857; font-weight: 600; }
+    .cfg-old { color: #1d4ed8; font-weight: 500; }
+    .log-btn { padding: 4px 8px; font-size: 11px; background: #f1f5f9; color: #334155; border-radius: 5px; white-space: nowrap; }
+    .log-btn:hover { background: #e2e8f0; }
   </style></head><body>
-  <div class="container" style="max-width: 1220px;">
+  <div class="container" style="max-width: 1320px;">
     <div class="card">
-      <div class="header-bar">
-        <h2 style="margin:0;">📜 部署记录</h2>
+      <h2>📜 部署记录</h2>
+
+      <div class="toolbar">
+        <div class="filter-group">
+          <input type="text" id="filterKeyword" placeholder="搜索项目名/服务器/KV/ENV/域名...">
+          <select id="filterStatus">
+            <option value="">全部状态</option>
+            <option value="成功">成功</option>
+            <option value="失败">失败</option>
+          </select>
+          <select id="filterMethod">
+            <option value="">全部方式</option>
+            <option value="Worker">Worker</option>
+            <option value="Pages">Pages</option>
+          </select>
+        </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button id="btnRefreshRecords" class="btn-primary btn-sm" style="background:#64748b;">🔄 刷新</button>
-          <button id="btnExportXlsx" class="btn-export-xlsx btn-sm">📊 导出 XLSX</button>
-          <button id="btnExportJsonRecords" class="btn-export-json btn-sm">📥 导出 JSON</button>
-          <button id="btnClearRecords" class="btn-danger btn-sm">🗑️ 清空记录</button>
+          <button id="btnExportXlsx" class="btn-primary" style="padding:8px 14px; font-size:12px; background:#10b981;">📊 导出 XLSX</button>
+          <button id="btnExportJson" class="btn-primary" style="padding:8px 14px; font-size:12px; background:#8b5cf6;">📥 导出 JSON</button>
+          <button id="btnRefreshRecords" class="btn-primary" style="padding:8px 14px; font-size:12px;">🔄 刷新</button>
+          <button id="btnClearRecords" class="btn-danger" style="padding:8px 14px; font-size:12px;">🗑️ 清空记录</button>
         </div>
       </div>
 
-      <div class="toolbar">
-        <input type="text" id="filterKeyword" placeholder="搜索项目名称 / 服务器 / 域名 / KV / 环境变量 / 地址...">
-        <select id="filterMethod" style="max-width: 140px;">
-          <option value="">全部部署方式</option>
-          <option value="Worker">Worker</option>
-          <option value="Pages">Pages</option>
-        </select>
-        <select id="filterStatus" style="max-width: 130px;">
-          <option value="">全部状态</option>
-          <option value="成功">成功</option>
-          <option value="失败">失败</option>
-        </select>
-      </div>
-
-      <div class="stats-bar">
-        <span id="recordCountInfo">共 0 条记录</span>
-        <span>注：记录保留最近 200 条部署明细；清空需连续点击两次确认</span>
+      <div class="legend-bar">
+        <span>KV / ENV 颜色说明：</span>
+        <span><i class="legend-dot" style="background:#047857;"></i><span class="cfg-new">绿色字体：本次新设置 / 替换</span></span>
+        <span><i class="legend-dot" style="background:#1d4ed8;"></i><span class="cfg-old">蓝色字体：项目原有绑定 / 保留</span></span>
       </div>
 
       <div class="table-wrap">
@@ -4746,24 +4919,24 @@ function getRecordsPage() {
           <thead>
             <tr>
               <th>部署时间</th>
-              <th>状态</th>
-              <th>部署服务器</th>
+              <th>部署状态</th>
+              <th>服务器</th>
               <th>部署方式</th>
               <th>项目名称</th>
               <th>KV变量</th>
               <th>KV仓库</th>
-              <th>环境变量名</th>
-              <th>环境变量值</th>
-              <th>项目子域名</th>
-              <th>绑定自定义域名</th>
-              <th>绑定CF域名</th>
-              <th>文件地址</th>
-              <th>触发来源</th>
-              <th>操作</th>
+              <th>ENV变量</th>
+              <th>ENV值</th>
+              <th>子域名</th>
+              <th>自定义域名</th>
+              <th>CF域名</th>
+              <th>项目来源</th>
+              <th>耗时/来源</th>
+              <th>日志</th>
             </tr>
           </thead>
-          <tbody id="recordsTableBody">
-            <tr><td colspan="15" style="text-align:center; padding:24px; color:var(--text-light);">加载中...</td></tr>
+          <tbody id="recordsTbody">
+            <tr><td colspan="15" style="text-align:center; color:#94a3b8; padding:24px;">加载中...</td></tr>
           </tbody>
         </table>
       </div>
@@ -4772,249 +4945,420 @@ function getRecordsPage() {
         <a href="/dashboard">📋 常用部署</a>
         <a href="/accounts">⚙️ 账户设置</a>
         <a href="/">🏠 返回主页</a>
+        <a href="/logout" class="danger-link">🚪 退出登录</a>
       </div>
     </div>
   </div>
 
-  <div id="logDetailModal" class="modal">
-    <div class="modal-content" style="max-width: 650px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3 id="logModalTitle" style="margin:0; font-size:16px;">部署日志详情</h3>
-        <button id="closeLogModal" class="btn-icon" style="font-size:16px;">✖</button>
+  <div id="recordLogModal" class="modal">
+    <div class="modal-content">
+      <h3 id="recordLogTitle" style="margin-bottom:12px; font-size:16px;">部署日志详情</h3>
+      <textarea id="recordLogText" readonly style="height:320px;"></textarea>
+      <div style="margin-top:14px; text-align:right;">
+        <button id="btnCloseRecordLog" class="btn-primary" style="padding:8px 18px;">关闭</button>
       </div>
-      <textarea id="logDetailText" readonly style="height: 360px;"></textarea>
     </div>
   </div>
 
   <script>
-    (function () {
-      let allRecords = [];
-      let filteredRecords = [];
-      let clearConfirmTimer = null;
-      let isClearArmed = false;
+    let allRecords = [];
+    let currentFilteredRecords = [];
 
-      function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text == null ? '' : String(text);
-        return div.innerHTML;
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text == null ? '' : String(text);
+      return div.innerHTML;
+    }
+
+    function normalizeKvItems(r) {
+      if (Array.isArray(r.kvItems) && r.kvItems.length > 0) return r.kvItems;
+      if (r.kvVar || r.kvRepo) {
+        return [{ name: r.kvVar || '-', repo: r.kvRepo || '-', action: '', isNew: true }];
       }
+      return [];
+    }
 
-      function normalizeKvItems(r) {
-        if (Array.isArray(r.kvItems) && r.kvItems.length > 0) return r.kvItems;
-        if (r.kvVar || r.kvRepo) {
-          return [{ name: r.kvVar || '-', repo: r.kvRepo || '-', action: '', isNew: false }];
-        }
-        return [];
+    function normalizeEnvItems(r) {
+      if (Array.isArray(r.envItems) && r.envItems.length > 0) return r.envItems;
+      if (r.envVars || r.envValues) {
+        const names = String(r.envVars || '').split(', ');
+        const vals = String(r.envValues || '').split(', ');
+        return names.filter(Boolean).map((n, idx) => ({
+          name: n,
+          value: vals[idx] !== undefined ? vals[idx] : '',
+          isNew: true
+        }));
       }
+      return [];
+    }
 
-      function normalizeEnvItems(r) {
-        if (Array.isArray(r.envItems) && r.envItems.length > 0) return r.envItems;
-        if (r.envVars || r.envValues) {
-          return [{ name: r.envVars || '-', value: r.envValues || '-', isNew: false }];
-        }
-        return [];
-      }
+    function renderColoredKvCells(r) {
+      const items = normalizeKvItems(r);
+      if (!items.length) return { varHtml: '-', repoHtml: '-' };
+      const varHtml = items.map(item => {
+        const cls = item.isNew ? 'cfg-new' : 'cfg-old';
+        return '<div class="item-line ' + cls + '">' + escapeHtml(item.name || '-') + '</div>';
+      }).join('');
+      const repoHtml = items.map(item => {
+        const cls = item.isNew ? 'cfg-new' : 'cfg-old';
+        const suffix = item.action ? ' (' + item.action + ')' : '';
+        return '<div class="item-line ' + cls + '">' + escapeHtml((item.repo || '-') + suffix) + '</div>';
+      }).join('');
+      return { varHtml, repoHtml };
+    }
 
-      function renderTable() {
-        const kw = document.getElementById('filterKeyword').value.trim().toLowerCase();
-        const methodFilter = document.getElementById('filterMethod').value;
-        const statusFilter = document.getElementById('filterStatus').value;
+    function renderColoredEnvCells(r) {
+      const items = normalizeEnvItems(r);
+      if (!items.length) return { nameHtml: '-', valHtml: '-' };
+      const nameHtml = items.map(item => {
+        const cls = item.isNew ? 'cfg-new' : 'cfg-old';
+        return '<div class="item-line ' + cls + '">' + escapeHtml(item.name || '-') + '</div>';
+      }).join('');
+      const valHtml = items.map(item => {
+        const cls = item.isNew ? 'cfg-new' : 'cfg-old';
+        const valText = item.value === '' ? '(空)' : String(item.value ?? '');
+        return '<div class="item-line ' + cls + '">' + escapeHtml(valText) + '</div>';
+      }).join('');
+      return { nameHtml, valHtml };
+    }
 
-        filteredRecords = allRecords.filter(r => {
-          if (methodFilter && r.method !== methodFilter) return false;
-          if (statusFilter && r.status !== statusFilter) return false;
-          if (kw) {
-            const kvs = normalizeKvItems(r);
-            const envs = normalizeEnvItems(r);
-            const hay = [
-              r.time, r.server, r.method, r.projectName,
-              r.subdomain, r.customDomains, r.cfDomain, r.sourceUrl, r.triggerSource,
-              ...kvs.map(k => \`\${k.name} \${k.repo} \${k.action}\`),
-              ...envs.map(e => \`\${e.name} \${e.value}\`)
-            ].join(' ').toLowerCase();
-            if (!hay.includes(kw)) return false;
-          }
-          return true;
-        });
-
-        document.getElementById('recordCountInfo').textContent = \`显示 \${filteredRecords.length} / 共 \${allRecords.length} 条记录\`;
-        const tbody = document.getElementById('recordsTableBody');
-
-        if (filteredRecords.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="15" style="text-align:center; padding:24px; color:var(--text-light);">暂无符合条件的部署记录</td></tr>';
-          return;
-        }
-
-        tbody.innerHTML = filteredRecords.map((r, idx) => {
-          const isOk = r.status === '成功';
-          const isW = r.method === 'Worker';
-          const customDomHtml = r.customDomains
-            ? r.customDomains.split(',').map(d => d.trim()).filter(Boolean).map(d => {
-                const href = d.startsWith('http') ? d : 'https://' + d;
-                return \`<a class="domain-link" href="\${escapeHtml(href)}" target="_blank" rel="noopener">\${escapeHtml(d)}</a>\`;
-              }).join('')
-            : '<span style="color:#94a3b8;">-</span>';
-
-          const cfDomHtml = r.cfDomain
-            ? (r.cfDomain.startsWith('http')
-                ? \`<a class="domain-link" href="\${escapeHtml(r.cfDomain)}" target="_blank" rel="noopener">\${escapeHtml(r.cfDomain)}</a>\`
-                : \`<span style="color:#059669;">\${escapeHtml(r.cfDomain)}</span>\`)
-            : '<span style="color:#94a3b8;">-</span>';
-
-          const kvs = normalizeKvItems(r);
-          const kvVarHtml = kvs.length > 0
-            ? kvs.map(k => \`<div><span class="kv-chip \${k.isNew ? 'kv-chip-new' : ''}">\${escapeHtml(k.name || '-')}</span></div>\`).join('')
-            : '<span style="color:#94a3b8;">-</span>';
-
-          const kvRepoHtml = kvs.length > 0
-            ? kvs.map(k => {
-                const actTxt = k.action ? \` [\${escapeHtml(k.action)}]\` : '';
-                return \`<div><span class="kv-chip \${k.isNew ? 'kv-chip-new' : ''}">\${escapeHtml(k.repo || '-')}\${actTxt}</span></div>\`;
-              }).join('')
-            : '<span style="color:#94a3b8;">-</span>';
-
-          const envs = normalizeEnvItems(r);
-          const envNameHtml = envs.length > 0
-            ? envs.map(e => \`<div><span class="env-chip \${e.isNew ? 'env-chip-new' : ''}">\${escapeHtml(e.name || '-')}</span></div>\`).join('')
-            : '<span style="color:#94a3b8;">-</span>';
-
-          const envValHtml = envs.length > 0
-            ? envs.map(e => \`<div style="max-width:160px; word-break:break-all;"><span class="env-chip \${e.isNew ? 'env-chip-new' : ''}">\${escapeHtml(e.value ?? '-')}</span></div>\`).join('')
-            : '<span style="color:#94a3b8;">-</span>';
-
-          return \`
-            <tr>
-              <td style="white-space:nowrap;">\${escapeHtml(r.time)}<div style="font-size:11px;color:#94a3b8;">\${escapeHtml(r.duration || '')}</div></td>
-              <td><span class="badge \${isOk ? 'badge-ok' : 'badge-fail'}">\${escapeHtml(r.status)}</span></td>
-              <td class="url-cell">\${escapeHtml(r.server || '-')}</td>
-              <td><span class="badge \${isW ? 'badge-w' : 'badge-p'}">\${escapeHtml(r.method)}</span></td>
-              <td><strong>\${escapeHtml(r.projectName || '-')}</strong></td>
-              <td>\${kvVarHtml}</td>
-              <td>\${kvRepoHtml}</td>
-              <td>\${envNameHtml}</td>
-              <td>\${envValHtml}</td>
-              <td>\${r.subdomain ? escapeHtml(r.subdomain) : '<span style="color:#94a3b8;">-</span>'}</td>
-              <td class="url-cell">\${customDomHtml}</td>
-              <td class="url-cell">\${cfDomHtml}</td>
-              <td class="url-cell">\${escapeHtml(r.sourceUrl || '-')}</td>
-              <td style="white-space:nowrap;">\${escapeHtml(r.triggerSource || '-')}</td>
-              <td><button class="btn-primary btn-sm view-log-btn" data-idx="\${idx}" style="padding:4px 10px; font-size:12px; background:#475569;">日志</button></td>
-            </tr>
-          \`;
-        }).join('');
-
-        tbody.querySelectorAll('.view-log-btn').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const rec = filteredRecords[parseInt(this.dataset.idx)];
-            if (!rec) return;
-            document.getElementById('logModalTitle').textContent = \`日志详情 - \${rec.projectName} (\${rec.time})\`;
-            document.getElementById('logDetailText').value = (rec.logs || []).join('\\n') || '暂无日志';
-            document.getElementById('logDetailModal').classList.add('active');
-          });
-        });
-      }
-
-      async function loadRecords() {
-        const res = await fetch('/api/records');
-        const data = await res.json();
+    async function loadRecords() {
+      const res = await fetch('/api/records');
+      const data = await res.json();
+      if (data.success) {
         allRecords = data.records || [];
-        renderTable();
+        renderRecords();
+      } else {
+        document.getElementById('recordsTbody').innerHTML = '<tr><td colspan="15" style="text-align:center; color:#ef4444; padding:20px;">加载失败</td></tr>';
+      }
+    }
+
+    function renderRecords() {
+      const kw = document.getElementById('filterKeyword').value.trim().toLowerCase();
+      const st = document.getElementById('filterStatus').value;
+      const md = document.getElementById('filterMethod').value;
+
+      currentFilteredRecords = allRecords.filter(r => {
+        if (st && r.status !== st) return false;
+        if (md && r.method !== md) return false;
+        if (kw) {
+          const kvText = normalizeKvItems(r).map(k => k.name + ' ' + k.repo).join(' ');
+          const envText = normalizeEnvItems(r).map(e => e.name + ' ' + e.value).join(' ');
+          const hay = [
+            r.time, r.status, r.server, r.method, r.projectName,
+            kvText, envText, r.subdomain,
+            r.customDomains, r.cfDomain, r.sourceUrl, r.triggerSource
+          ].join(' ').toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      const tbody = document.getElementById('recordsTbody');
+      if (!currentFilteredRecords.length) {
+        tbody.innerHTML = '<tr><td colspan="15" style="text-align:center; color:#94a3b8; padding:24px;">暂无部署记录</td></tr>';
+        return;
       }
 
-      document.getElementById('filterKeyword').addEventListener('input', renderTable);
-      document.getElementById('filterMethod').addEventListener('change', renderTable);
-      document.getElementById('filterStatus').addEventListener('change', renderTable);
-      document.getElementById('btnRefreshRecords').addEventListener('click', loadRecords);
-      document.getElementById('closeLogModal').addEventListener('click', () => {
-        document.getElementById('logDetailModal').classList.remove('active');
-      });
+      tbody.innerHTML = currentFilteredRecords.map((r, idx) => {
+        const statusBadge = r.status === '成功'
+          ? '<span class="badge badge-ok">成功</span>'
+          : '<span class="badge badge-err">' + escapeHtml(r.status || '失败') + '</span>';
+        const methodBadge = r.method === 'Worker'
+          ? '<span class="badge badge-w">Worker</span>'
+          : '<span class="badge badge-p">Pages</span>';
+        const metaExtra = [r.duration, r.triggerSource].filter(Boolean).join(' · ');
+        const kvCells = renderColoredKvCells(r);
+        const envCells = renderColoredEnvCells(r);
 
-      const clearBtn = document.getElementById('btnClearRecords');
-      clearBtn.addEventListener('click', async () => {
-        if (!isClearArmed) {
-          isClearArmed = true;
-          clearBtn.textContent = '⚠️ 再次点击确认清空';
-          clearBtn.style.background = '#b91c1c';
-          clearConfirmTimer = setTimeout(() => {
-            isClearArmed = false;
-            clearBtn.textContent = '🗑️ 清空记录';
-            clearBtn.style.background = '';
-          }, 4000);
-          return;
-        }
-        clearTimeout(clearConfirmTimer);
-        isClearArmed = false;
-        clearBtn.textContent = '🗑️ 清空记录';
-        clearBtn.style.background = '';
-        await fetch('/api/records', { method: 'DELETE' });
-        loadRecords();
-      });
+        return '<tr>' +
+          '<td style="white-space:nowrap;">' + escapeHtml(r.time) + '</td>' +
+          '<td>' + statusBadge + '</td>' +
+          '<td>' + escapeHtml(r.server || '-') + '</td>' +
+          '<td>' + methodBadge + '</td>' +
+          '<td><b>' + escapeHtml(r.projectName || '-') + '</b></td>' +
+          '<td>' + kvCells.varHtml + '</td>' +
+          '<td>' + kvCells.repoHtml + '</td>' +
+          '<td>' + envCells.nameHtml + '</td>' +
+          '<td>' + envCells.valHtml + '</td>' +
+          '<td>' + escapeHtml(r.subdomain || '-') + '</td>' +
+          '<td>' + escapeHtml(r.customDomains || '-') + '</td>' +
+          '<td>' + escapeHtml(r.cfDomain || '-') + '</td>' +
+          '<td>' + escapeHtml(r.sourceUrl || '-') + '</td>' +
+          '<td>' + escapeHtml(metaExtra || '-') + '</td>' +
+          '<td><button type="button" class="log-btn view-log-btn" data-idx="' + idx + '">查看</button></td>' +
+        '</tr>';
+      }).join('');
 
-      document.getElementById('btnExportJsonRecords').addEventListener('click', () => {
-        const exportPayload = filteredRecords.map(r => {
-          const kvs = normalizeKvItems(r);
-          const envs = normalizeEnvItems(r);
-          return {
-            部署时间: r.time,
-            状态: r.status,
-            部署服务器: r.server,
-            部署方式: r.method,
-            项目名称: r.projectName,
-            KV变量: kvs.map(k => k.name).join(', '),
-            KV仓库: kvs.map(k => \`\${k.repo}\${k.action ? ' (' + k.action + ')' : ''}\`).join(', '),
-            环境变量名: envs.map(e => e.name).join(', '),
-            环境变量值: envs.map(e => e.value ?? '').join(', '),
-            项目子域名: r.subdomain || '',
-            绑定自定义域名: r.customDomains,
-            绑定CF域名: r.cfDomain,
-            文件地址: r.sourceUrl,
-            触发来源: r.triggerSource,
-            耗时: r.duration
-          };
+      tbody.querySelectorAll('.view-log-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const item = currentFilteredRecords[parseInt(btn.dataset.idx)];
+          document.getElementById('recordLogTitle').textContent = '部署日志：' + (item.projectName || '') + ' (' + (item.time || '') + ')';
+          document.getElementById('recordLogText').value = (item.logs && item.logs.length) ? item.logs.join('\n') : '无日志详情';
+          document.getElementById('recordLogModal').classList.add('active');
         });
-        const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = \`deploy_records_\${new Date().toISOString().slice(0, 10)}.json\`;
-        a.click();
-        URL.revokeObjectURL(url);
+      });
+    }
+
+    function xmlEscape(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;')
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+    }
+
+    function colIndexToLetters(idx) {
+      let n = idx + 1;
+      let s = '';
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        s = String.fromCharCode(65 + rem) + s;
+        n = Math.floor((n - 1) / 26);
+      }
+      return s;
+    }
+
+    function createZipStore(files) {
+      const enc = new TextEncoder();
+      const crcTable = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        crcTable[i] = c;
+      }
+      function crc32(buf) {
+        let c = 0xFFFFFFFF;
+        for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+        return (c ^ 0xFFFFFFFF) >>> 0;
+      }
+
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+
+      for (const f of files) {
+        const nameBytes = enc.encode(f.name);
+        const dataBytes = enc.encode(f.content);
+        const crc = crc32(dataBytes);
+
+        const localHeader = new Uint8Array(30 + nameBytes.length);
+        const lv = new DataView(localHeader.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0x0800, true);
+        lv.setUint16(8, 0, true);
+        lv.setUint16(10, 0, true);
+        lv.setUint16(12, 0, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, dataBytes.length, true);
+        lv.setUint32(22, dataBytes.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lv.setUint16(28, 0, true);
+        localHeader.set(nameBytes, 30);
+
+        localParts.push(localHeader, dataBytes);
+
+        const centralHeader = new Uint8Array(46 + nameBytes.length);
+        const cv = new DataView(centralHeader.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0x0800, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint16(12, 0, true);
+        cv.setUint16(14, 0, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, dataBytes.length, true);
+        cv.setUint32(24, dataBytes.length, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint16(30, 0, true);
+        cv.setUint16(32, 0, true);
+        cv.setUint16(34, 0, true);
+        cv.setUint16(36, 0, true);
+        cv.setUint32(38, 0, true);
+        cv.setUint32(42, offset, true);
+        centralHeader.set(nameBytes, 46);
+
+        centralParts.push(centralHeader);
+        offset += localHeader.length + dataBytes.length;
+      }
+
+      const centralSize = centralParts.reduce((sum, p) => sum + p.length, 0);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(4, 0, true);
+      ev.setUint16(6, 0, true);
+      ev.setUint16(8, files.length, true);
+      ev.setUint16(10, files.length, true);
+      ev.setUint32(12, centralSize, true);
+      ev.setUint32(16, offset, true);
+      ev.setUint16(20, 0, true);
+
+      return new Blob([...localParts, ...centralParts, eocd], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+    }
+
+    function exportRecordsToXlsx(records) {
+      const headers = [
+        '部署时间', '部署状态', '服务器', '部署方式', '项目名称',
+        'KV变量', 'KV仓库', 'ENV变量', 'ENV值',
+        '子域名', '自定义域名', 'CF域名', '项目来源', '耗时', '触发来源', '部署日志'
+      ];
+
+      const rows = [headers];
+      records.forEach(r => {
+        const kvList = normalizeKvItems(r);
+        const envList = normalizeEnvItems(r);
+
+        const kvVarsStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.name || '')).join('\n');
+        const kvReposStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.repo || '') + (k.action ? ' (' + k.action + ')' : '')).join('\n');
+        const envVarsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.name || '')).join('\n');
+        const envValsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.value ?? '')).join('\n');
+
+        rows.push([
+          r.time || '',
+          r.status || '',
+          r.server || '',
+          r.method || '',
+          r.projectName || '',
+          kvVarsStr,
+          kvReposStr,
+          envVarsStr,
+          envValsStr,
+          r.subdomain || '',
+          r.customDomains || '',
+          r.cfDomain || '',
+          r.sourceUrl || '',
+          r.duration || '',
+          r.triggerSource || '',
+          Array.isArray(r.logs) ? r.logs.join('\n') : ''
+        ]);
       });
 
-      document.getElementById('btnExportXlsx').addEventListener('click', () => {
-        if (typeof XLSX === 'undefined') {
-          alert('XLSX 库加载失败，请检查网络连接或使用 JSON 导出');
-          return;
-        }
-        const rows = filteredRecords.map(r => {
-          const kvs = normalizeKvItems(r);
-          const envs = normalizeEnvItems(r);
-          return {
-            '部署时间': r.time || '',
-            '状态': r.status || '',
-            '部署服务器': r.server || '',
-            '部署方式': r.method || '',
-            '项目名称': r.projectName || '',
-            'KV变量': kvs.map(k => k.name).join('\\n'),
-            'KV仓库': kvs.map(k => \`\${k.repo}\${k.action ? ' (' + k.action + ')' : ''}\`).join('\\n'),
-            '环境变量名': envs.map(e => e.name).join('\\n'),
-            '环境变量值': envs.map(e => e.value ?? '').join('\\n'),
-            '项目子域名': r.subdomain || '',
-            '绑定自定义域名': r.customDomains || '',
-            '绑定CF域名': r.cfDomain || '',
-            '文件地址': r.sourceUrl || '',
-            '触发来源': r.triggerSource || '',
-            '耗时': r.duration || ''
-          };
-        });
-        const ws = XLSX.utils.json_to_sheet(rows);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, '部署记录');
-        XLSX.writeFile(wb, \`deploy_records_\${new Date().toISOString().slice(0, 10)}.xlsx\`);
-      });
+      const sheetRowsXml = rows.map((row, rIdx) => {
+        const rowNum = rIdx + 1;
+        const cellsXml = row.map((val, cIdx) => {
+          const ref = colIndexToLetters(cIdx) + rowNum;
+          const styleAttr = rIdx === 0 ? ' s="1"' : ' s="2"';
+          return '<c r="' + ref + '" t="inlineStr"' + styleAttr + '><is><t xml:space="preserve">' + xmlEscape(val) + '</t></is></c>';
+        }).join('');
+        return '<row r="' + rowNum + '">' + cellsXml + '</row>';
+      }).join('');
 
-      loadRecords();
-    })();
+      const colWidths = [20, 10, 24, 10, 18, 18, 24, 18, 24, 14, 28, 30, 36, 10, 12, 48];
+      const colsXml = '<cols>' + colWidths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>';
+
+      const worksheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+        colsXml +
+        '<sheetData>' + sheetRowsXml + '</sheetData>' +
+        '</worksheet>';
+
+      const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+        '<fonts count="2">' +
+          '<font><sz val="10"/><name val="Arial"/></font>' +
+          '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>' +
+        '</fonts>' +
+        '<fills count="3">' +
+          '<fill><patternFill patternType="none"/></fill>' +
+          '<fill><patternFill patternType="gray125"/></fill>' +
+          '<fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>' +
+        '</fills>' +
+        '<borders count="2">' +
+          '<border><left/><right/><top/><bottom/><diagonal/></border>' +
+          '<border><left style="thin"><color rgb="FFE2E8F0"/></left><right style="thin"><color rgb="FFE2E8F0"/></right><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>' +
+        '</borders>' +
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+        '<cellXfs count="3">' +
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+          '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>' +
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' +
+        '</cellXfs>' +
+        '</styleSheet>';
+
+      const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+        '<sheets><sheet name="部署记录" sheetId="1" r:id="rId1"/></sheets>' +
+        '</workbook>';
+
+      const workbookRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/>' +
+        '<Relationship Id="rId2" Target="styles.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"/>' +
+        '</Relationships>';
+
+      const rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Target="xl/workbook.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/>' +
+        '</Relationships>';
+
+      const contentTypesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default ContentType="application/vnd.openxmlformats-package.relationships+xml" Extension="rels"/>' +
+        '<Default ContentType="application/xml" Extension="xml"/>' +
+        '<Override ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" PartName="/xl/workbook.xml"/>' +
+        '<Override ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" PartName="/xl/worksheets/sheet1.xml"/>' +
+        '<Override ContentType="application/vnd.openxmlformats-officedocument.styles+xml" PartName="/xl/styles.xml"/>' +
+        '</Types>';
+
+      const blob = createZipStore([
+        { name: '[Content_Types].xml', content: contentTypesXml },
+        { name: '_rels/.rels', content: rootRelsXml },
+        { name: 'xl/workbook.xml', content: workbookXml },
+        { name: 'xl/_rels/workbook.xml.rels', content: workbookRelsXml },
+        { name: 'xl/styles.xml', content: stylesXml },
+        { name: 'xl/worksheets/sheet1.xml', content: worksheetXml }
+      ]);
+
+      const ts = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+      triggerDownload(blob, 'deploy_records_' + ts + '.xlsx');
+    }
+
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    document.getElementById('btnExportXlsx').addEventListener('click', () => {
+      if (!currentFilteredRecords.length) return alert('当前没有可导出的部署记录');
+      exportRecordsToXlsx(currentFilteredRecords);
+    });
+
+    document.getElementById('btnExportJson').addEventListener('click', () => {
+      if (!currentFilteredRecords.length) return alert('当前没有可导出的部署记录');
+      const blob = new Blob([JSON.stringify(currentFilteredRecords, null, 2)], { type: 'application/json;charset=utf-8' });
+      const ts = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+      triggerDownload(blob, 'deploy_records_' + ts + '.json');
+    });
+
+    document.getElementById('filterKeyword').addEventListener('input', renderRecords);
+    document.getElementById('filterStatus').addEventListener('change', renderRecords);
+    document.getElementById('filterMethod').addEventListener('change', renderRecords);
+    document.getElementById('btnRefreshRecords').addEventListener('click', loadRecords);
+    document.getElementById('btnCloseRecordLog').addEventListener('click', () => {
+      document.getElementById('recordLogModal').classList.remove('active');
+    });
+    document.getElementById('btnClearRecords').addEventListener('click', async () => {
+      if (!confirm('确认清空全部部署记录？')) return;
+      const res = await fetch('/api/records', { method: 'DELETE' });
+      const data = await res.json();
+      if (data.success) loadRecords();
+      else alert('清空失败');
+    });
+
+    loadRecords();
   </script>
 </body></html>`;
 }
