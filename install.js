@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041639"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041646"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2279,7 +2279,7 @@ function getDashboardPage() {
     .cf-monitor-box { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
     .cf-monitor-box.active { display: block; }
 	
-	.cf-usage-box { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; margin-left: 8px; }
+	.cf-usage-box { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; margin-left: auto; margin-right: 14px; flex-shrink: 0; }
     .cf-usage-label { font-size: 11px; color: #334155; font-weight: 500; white-space: nowrap; }
     .cf-usage-inner { display: inline-flex; flex-direction: column; min-width: 148px; }
     .cf-usage-bar { width: 100%; height: 8px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 999px; overflow: hidden; display: flex; }
@@ -2502,8 +2502,8 @@ function getDashboardPage() {
         accDiv.className = 'account-item';
         accDiv.innerHTML =
           '<div class="account-header" data-acc-index="' + accIndex + '">' +
-            '<div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;"><input type="checkbox" class="account-checkbox" data-acc-index="' + accIndex + '"><span class="account-name">' + escapeHtml(account.identifier) + '</span>' + descBadge + domainBadge + cfBadge + usageHtml + '</div>' +
-            '<span class="arrow" style="color:#94a3b8; font-size:12px;">▼</span>' +
+            '<div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px; flex:1; min-width:0;"><input type="checkbox" class="account-checkbox" data-acc-index="' + accIndex + '"><span class="account-name">' + escapeHtml(account.identifier) + '</span>' + descBadge + domainBadge + cfBadge + usageHtml + '</div>' +
+            '<span class="arrow" style="color:#94a3b8; font-size:12px; flex-shrink:0;">▼</span>' +
           '</div>' +
           '<div class="project-list">' +
             '<div class="project-columns">' +
