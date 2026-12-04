@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041408"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041412"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4389,24 +4389,68 @@ function getAccountsPage() {
 
 	  container.appendChild(div);
 	}
+    
+	function buildEnvRow(containerId, name = '', value = '', action = 'keep') {
+	  const container = document.getElementById(containerId);
 
+	  if (!container) {
+		console.error(`找不到环境变量容器 #${containerId}`);
+		return;
+	  }
 
-    function buildEnvRow(containerId, name = '', value = '', action = 'keep') {
-      const div = document.createElement('div');
-      div.className = 'env-row-item';
-      div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML = `
-        <input type="text" class="e-name" placeholder="变量名" value="${escapeHtml(name)}" style="flex:2; padding:6px; font-size:12px;">
-        <input type="text" class="e-val" placeholder="变量值" value="${escapeHtml(value)}" style="flex:3; padding:6px; font-size:12px;">
-        <select class="e-act" style="flex:1; padding:6px; font-size:12px;">
-          <option value="keep" ${action === 'keep' ? 'selected' : ''}>保留</option>
-          <option value="replace" ${action === 'replace' ? 'selected' : ''}>替换</option>
-        </select>
-        <span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
-      `;
-      div.querySelector('.r-env').addEventListener('click', () => div.remove());
-      document.getElementById(containerId).appendChild(div);
-    }
+	  const div = document.createElement('div');
+	  div.className = 'env-row-item';
+	  div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+
+	  // 变量名输入框
+	  const nameInput = document.createElement('input');
+	  nameInput.type = 'text';
+	  nameInput.className = 'e-name';
+	  nameInput.placeholder = '变量名';
+	  nameInput.value = name == null ? '' : String(name);
+	  nameInput.style.cssText = 'flex:2; padding:6px; font-size:12px;';
+
+	  // 变量值输入框
+	  const valueInput = document.createElement('input');
+	  valueInput.type = 'text';
+	  valueInput.className = 'e-val';
+	  valueInput.placeholder = '变量值';
+	  valueInput.value = value == null ? '' : String(value);
+	  valueInput.style.cssText = 'flex:3; padding:6px; font-size:12px;';
+
+	  // 操作方式
+	  const actionSelect = document.createElement('select');
+	  actionSelect.className = 'e-act';
+	  actionSelect.style.cssText = 'flex:1; padding:6px; font-size:12px;';
+
+	  const keepOption = document.createElement('option');
+	  keepOption.value = 'keep';
+	  keepOption.textContent = '保留';
+
+	  const replaceOption = document.createElement('option');
+	  replaceOption.value = 'replace';
+	  replaceOption.textContent = '替换';
+
+	  actionSelect.appendChild(keepOption);
+	  actionSelect.appendChild(replaceOption);
+	  actionSelect.value = action === 'replace' ? 'replace' : 'keep';
+
+	  // 删除按钮
+	  const removeBtn = document.createElement('span');
+	  removeBtn.className = 'r-env';
+	  removeBtn.style.cssText = 'color:#ef4444; cursor:pointer; font-size:14px; padding:4px;';
+	  removeBtn.title = '删除';
+	  removeBtn.textContent = '✖';
+	  removeBtn.addEventListener('click', () => div.remove());
+
+	  div.appendChild(nameInput);
+	  div.appendChild(valueInput);
+	  div.appendChild(actionSelect);
+	  div.appendChild(removeBtn);
+
+	  container.appendChild(div);
+	}
+
     document.getElementById('btnAddAccEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('accEnvList'); });
     document.getElementById('btnAddProjEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('projEnvList'); });
 
