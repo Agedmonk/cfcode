@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041412"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041416"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4394,7 +4394,7 @@ function getAccountsPage() {
 	  const container = document.getElementById(containerId);
 
 	  if (!container) {
-		console.error(`找不到环境变量容器 #${containerId}`);
+		console.error('找不到环境变量容器 #' + containerId);
 		return;
 	  }
 
