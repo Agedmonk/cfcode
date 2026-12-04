@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041530"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041622"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -66,7 +66,9 @@ export default {
       if (request.method === "GET") return handleGetRecords(env);
       if (request.method === "DELETE") return handleClearRecords(env);
     }
-
+	
+	if (path === "/api/usage" && request.method === "GET") return handleGetUsage(url, env);
+	
     if (path === "/api/accounts") {
       if (request.method === "GET") return handleGetAccounts(env);
       if (request.method === "POST") return handlePostAccount(request, env);
@@ -226,6 +228,122 @@ async function fetchWithTimeout(url, options = {}, timeout = 15000) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ==================== 查询用量函数 ====================
+async function fetchAccountCfUsage(accountId, apiToken) {
+  const limit = 100000;
+  if (!accountId || !apiToken) {
+    return { workerCount: 0, pagesCount: 0, totalCount: 0, limit, percentage: "0.00" };
+  }
+
+  const now = new Date();
+  const sinceIso = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
+  const untilIso = now.toISOString();
+  const gqlHeaders = {
+    "Authorization": `Bearer ${apiToken}`,
+    "Content-Type": "application/json"
+  };
+
+  let workerCount = 0;
+  let pagesCount = 0;
+
+  // 1. 查询 Worker 请求用量
+  try {
+    const workerQuery = {
+      query: `query GetWorkerUsage($accountTag: String!, $since: Time!, $until: Time!) {
+        viewer {
+          accounts(filter: { accountTag: $accountTag }) {
+            workersInvocationsAdaptive(
+              limit: 1000
+              filter: { datetime_geq: $since, datetime_leq: $until }
+            ) {
+              sum { requests }
+            }
+          }
+        }
+      }`,
+      variables: { accountTag: accountId, since: sinceIso, until: untilIso }
+    };
+    const wRes = await fetchWithTimeout("https://api.cloudflare.com/client/v4/graphql", {
+      method: "POST",
+      headers: gqlHeaders,
+      body: JSON.stringify(workerQuery)
+    }, 12000);
+    if (wRes.ok) {
+      const wData = await wRes.json();
+      const rows = wData?.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive || [];
+      workerCount = rows.reduce((acc, r) => acc + (Number(r?.sum?.requests) || 0), 0);
+    }
+  } catch {}
+
+  // 2. 查询 Pages Functions 请求用量（若存在）
+  try {
+    const pagesQuery = {
+      query: `query GetPagesUsage($accountTag: String!, $since: Time!, $until: Time!) {
+        viewer {
+          accounts(filter: { accountTag: $accountTag }) {
+            pagesFunctionsInvocationsAdaptive(
+              limit: 1000
+              filter: { datetime_geq: $since, datetime_leq: $until }
+            ) {
+              sum { requests }
+            }
+          }
+        }
+      }`,
+      variables: { accountTag: accountId, since: sinceIso, until: untilIso }
+    };
+    const pRes = await fetchWithTimeout("https://api.cloudflare.com/client/v4/graphql", {
+      method: "POST",
+      headers: gqlHeaders,
+      body: JSON.stringify(pagesQuery)
+    }, 12000);
+    if (pRes.ok) {
+      const pData = await pRes.json();
+      const rows = pData?.data?.viewer?.accounts?.[0]?.pagesFunctionsInvocationsAdaptive || [];
+      pagesCount = rows.reduce((acc, r) => acc + (Number(r?.sum?.requests) || 0), 0);
+    }
+  } catch {}
+
+  const totalCount = workerCount + pagesCount;
+  const pctNum = Math.min(100, (totalCount / limit) * 100);
+  return {
+    workerCount,
+    pagesCount,
+    totalCount,
+    limit,
+    percentage: pctNum.toFixed(2)
+  };
+}
+
+async function handleGetUsage(url, env) {
+  const identifier = (url.searchParams.get("identifier") || "").trim();
+  const accountIdParam = (url.searchParams.get("accountId") || "").trim();
+  const data = await getStoredData(env);
+
+  let acc = null;
+  if (identifier) {
+    acc = data.accounts.find(a => a.identifier === identifier) || null;
+  }
+  if (!acc && accountIdParam) {
+    acc = data.accounts.find(a => a.accountId === accountIdParam) || null;
+  }
+
+  const targetAccId = acc ? acc.accountId : accountIdParam;
+  const targetToken = acc ? getActiveApiToken(acc) : "";
+
+  if (!targetAccId || !targetToken) {
+    return new Response(JSON.stringify({
+      success: false,
+      error: "未找到对应账户或未配置有效 API Token"
+    }), { status: 400, headers: { "Content-Type": "application/json" } });
+  }
+
+  const usage = await fetchAccountCfUsage(targetAccId, targetToken);
+  return new Response(JSON.stringify({ success: true, usage }), {
+    headers: { "Content-Type": "application/json" }
+  });
 }
 
 // ==================== 部署记录存储函数 ====================
@@ -602,6 +720,7 @@ async function getStoredData(env) {
         customDomains: domains,
         domain: domains.filter(d => d.show).map(d => d.domain).join(", "),
         cfDomain: a.cfDomain === true
+		showCfUsage: a.showCfUsage === true
       };
     });
     let workerProjects = Array.isArray(parsed.workerProjects) ? parsed.workerProjects : [];
@@ -2159,6 +2278,12 @@ function getDashboardPage() {
 
     .cf-monitor-box { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
     .cf-monitor-box.active { display: block; }
+	
+	.cf-usage-box { display: inline-flex; flex-direction: column; vertical-align: middle; margin-left: 8px; min-width: 148px; }
+    .cf-usage-bar { width: 100%; height: 8px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 999px; overflow: hidden; display: flex; }
+    .cf-usage-worker { height: 100%; background: #10b981; transition: width 0.3s ease; }
+    .cf-usage-pages { height: 100%; background: #3b82f6; transition: width 0.3s ease; }
+    .cf-usage-text { font-size: 10.5px; color: #475569; line-height: 1.3; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
     .deploy-btn { width: 100%; padding: 12px; font-size: 15px; margin-top: 15px; }
     @media (max-width: 780px) {
@@ -2188,7 +2313,55 @@ function getDashboardPage() {
     let allWorkerProjects = [];
     let allPageProjects = [];
     let allProjectGroups = [];
+	
+	function formatQuotaNumber(num) {
+      const n = Math.max(0, Math.floor(Number(num) || 0));
+      return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
 
+    async function loadCfUsagesForAccounts() {
+      for (let accIndex = 0; accIndex < allAccounts.length; accIndex++) {
+        const account = allAccounts[accIndex];
+        if (account.show === false || account.showCfUsage !== true) continue;
+
+        const box = document.querySelector('.cf-usage-box[data-usage-acc="' + accIndex + '"]');
+        if (!box) continue;
+        const workerEl = box.querySelector('.cf-usage-worker');
+        const pagesEl = box.querySelector('.cf-usage-pages');
+        const textEl = box.querySelector('.cf-usage-text');
+
+        try {
+          const qs = 'identifier=' + encodeURIComponent(account.identifier || '') +
+                     '&accountId=' + encodeURIComponent(account.accountId || '');
+          const res = await fetch('/api/usage?' + qs);
+          const data = await res.json();
+          if (!data.success || !data.usage) {
+            if (textEl) textEl.textContent = '0/100,000(0.00%)';
+            continue;
+          }
+
+          const u = data.usage;
+          const limit = Number(u.limit) || 100000;
+          const wCount = Number(u.workerCount) || 0;
+          const pCount = Number(u.pagesCount) || 0;
+          const totalCount = Number(u.totalCount) || (wCount + pCount);
+
+          const wPct = Math.min(100, Math.max(0, (wCount / limit) * 100));
+          const pPct = Math.min(100 - wPct, Math.max(0, (pCount / limit) * 100));
+          const totalPct = Math.min(100, (totalCount / limit) * 100).toFixed(2);
+
+          if (workerEl) workerEl.style.width = wPct.toFixed(2) + '%';
+          if (pagesEl) pagesEl.style.width = pPct.toFixed(2) + '%';
+          if (textEl) {
+            textEl.textContent = formatQuotaNumber(totalCount) + '/' + formatQuotaNumber(limit) + '(' + totalPct + '%)';
+            textEl.title = 'Worker: ' + formatQuotaNumber(wCount) + ' | Pages: ' + formatQuotaNumber(pCount) + ' | 总额度: ' + formatQuotaNumber(limit);
+          }
+        } catch {
+          if (textEl) textEl.textContent = '0/100,000(0.00%)';
+        }
+      }
+    }
+	
     async function loadAccounts() {
       const res = await fetch('/api/accounts');
       const data = await res.json();
@@ -2197,7 +2370,8 @@ function getDashboardPage() {
         allWorkerProjects = data.workerProjects || [];
         allPageProjects = data.pageProjects || [];
         allProjectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
-        renderAccounts();
+		renderAccounts();
+        loadCfUsagesForAccounts();
       }
     }
     function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
@@ -2308,12 +2482,22 @@ function getDashboardPage() {
         const cfBadge = account.cfDomain === true
           ? '<span class="account-cf-tag on">CF域名: 开启(Prod开/Prev关)</span>'
           : '<span class="account-cf-tag off">CF域名: 关闭</span>';
-
+		  
+		const usageHtml = account.showCfUsage === true
+          ? '<span class="cf-usage-box" data-usage-acc="' + accIndex + '">' +
+              '<span class="cf-usage-bar" title="绿: Worker用量 | 蓝: Pages用量 | 白: 剩余用量">' +
+                '<span class="cf-usage-worker" style="width:0%;"></span>' +
+                '<span class="cf-usage-pages" style="width:0%;"></span>' +
+              '</span>' +
+              '<span class="cf-usage-text">加载用量中...</span>' +
+            '</span>'
+          : '';
+		  
         const accDiv = document.createElement('div');
         accDiv.className = 'account-item';
         accDiv.innerHTML =
           '<div class="account-header" data-acc-index="' + accIndex + '">' +
-            '<div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;"><input type="checkbox" class="account-checkbox" data-acc-index="' + accIndex + '"><span class="account-name">' + escapeHtml(account.identifier) + '</span>' + descBadge + domainBadge + cfBadge + '</div>' +
+            '<div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;"><input type="checkbox" class="account-checkbox" data-acc-index="' + accIndex + '"><span class="account-name">' + escapeHtml(account.identifier) + '</span>' + descBadge + domainBadge + cfBadge + usageHtml + '</div>' +
             '<span class="arrow" style="color:#94a3b8; font-size:12px;">▼</span>' +
           '</div>' +
           '<div class="project-list">' +
@@ -3034,7 +3218,14 @@ function getAccountsPage() {
         </div>
       </div>
 
-      <div class="form-group" style="margin-top:10px;"><label style="display:flex; align-items:center; cursor:pointer;"><input type="checkbox" id="editAccountShow" checked> 在常用部署页显示此服务器组</label></div>
+      <div class="form-group" style="margin-top:10px; display:flex; align-items:center; gap:18px; flex-wrap:wrap;">
+        <label style="display:flex; align-items:center; cursor:pointer; margin-bottom:0;">
+          <input type="checkbox" id="editAccountShow" checked> 在常用部署页显示此服务器组
+        </label>
+        <label id="editShowCfUsageWrap" style="display:none; align-items:center; cursor:pointer; margin-bottom:0; color:#047857;">
+          <input type="checkbox" id="editShowCfUsage"> 显示cloudflare用量
+        </label>
+      </div>
 
       <div style="display:flex; gap:10px; margin-top:18px;">
         <button id="btnSave" class="btn-primary" style="flex:1; padding:10px;">保存</button>
@@ -3372,6 +3563,7 @@ function getAccountsPage() {
       });
 
       document.querySelectorAll('#accountList .account-header').forEach(h => h.addEventListener('click', function (e) {
+		if (e.target.closest('.cf-usage-box')) return;
         if (e.target.closest('button')) return;
         const list = this.nextElementSibling;
         list.classList.toggle('active');
@@ -4311,10 +4503,26 @@ function getAccountsPage() {
       document.getElementById('editCfDomain').checked = false;
       document.getElementById('accEnvList').innerHTML = '';
       document.getElementById('editAccountShow').checked = true;
+      document.getElementById('editShowCfUsage').checked = false;
+      syncShowCfUsageVisibility();
       renderAttachGrids([], []);
       document.getElementById('editModal').classList.add('active');
+	  
     }
-
+	
+	function syncShowCfUsageVisibility() {
+      const accShown = document.getElementById('editAccountShow').checked;
+      const wrap = document.getElementById('editShowCfUsageWrap');
+      const cb = document.getElementById('editShowCfUsage');
+      if (accShown) {
+        wrap.style.display = 'flex';
+      } else {
+        wrap.style.display = 'none';
+        cb.checked = false;
+      }
+    }
+    document.getElementById('editAccountShow').addEventListener('change', syncShowCfUsageVisibility);
+	
     function openEditAccount(id) {
       const acc = accounts.find(a => a.identifier === id); if (!acc) return;
       editingIdentifier = id;
@@ -4326,6 +4534,7 @@ function getAccountsPage() {
       document.getElementById('editCfPassword').value = acc.cfPassword || '';
       document.getElementById('editEmailPassword').value = acc.emailPassword || '';
       document.getElementById('editAccountId').value = acc.accountId || '';
+	  
       document.getElementById('editApiKey').value = acc.apiKey || '';
 
       if (Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0) {
@@ -4373,7 +4582,9 @@ function getAccountsPage() {
       document.getElementById('accEnvList').innerHTML = '';
       (acc.envs || []).forEach(e => buildEnvRow('accEnvList', e.name, e.value, e.action));
 
-      document.getElementById('editAccountShow').checked = acc.show !== false;
+	  document.getElementById('editAccountShow').checked = acc.show !== false;
+      document.getElementById('editShowCfUsage').checked = (acc.show !== false) && (acc.showCfUsage === true);
+      syncShowCfUsageVisibility();
       renderAttachGrids(acc.attachedWorkers || [], acc.attachedPages || []);
       document.getElementById('editModal').classList.add('active');
     }
@@ -4421,7 +4632,10 @@ function getAccountsPage() {
         if (cb.dataset.type === 'worker') wSet.add(cb.value);
         else pSet.add(cb.value);
       });
-
+	  
+	  const accountShown = document.getElementById('editAccountShow').checked;
+      const showCfUsage = accountShown && document.getElementById('editShowCfUsage').checked;
+	  
       const payload = {
         originalIdentifier: editingIdentifier || '',
         identifier,
@@ -4437,7 +4651,7 @@ function getAccountsPage() {
         selectedDomains,
         domain: domainSummary,
         cfDomain,
-        show: document.getElementById('editAccountShow').checked,
+        show: accountShown,
         envs: getEnvs('accEnvList'),
         attachedWorkers: Array.from(wSet),
         attachedPages: Array.from(pSet)
