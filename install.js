@@ -719,7 +719,7 @@ async function getStoredData(env) {
         token: activeTok ? activeTok.value : (a.token || ""),
         customDomains: domains,
         domain: domains.filter(d => d.show).map(d => d.domain).join(", "),
-        cfDomain: a.cfDomain === true
+        cfDomain: a.cfDomain === true,
 		showCfUsage: a.showCfUsage === true
       };
     });
