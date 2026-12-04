@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041356"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041408"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4324,26 +4324,72 @@ function getAccountsPage() {
       renderBoundDomainList();
     });
 
-    function buildProjKvRow(binding = '', name = '', action = 'keep') {
-      const div = document.createElement('div');
-      div.className = 'kv-row-item';
-      div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML = `
-        <input type="text" class="k-bind" placeholder="KV变量(如KV)" value="${escapeHtml(binding)}" style="flex:2; padding:6px; font-size:12px;">
-        <input type="text" class="k-repo" placeholder="KV仓库名" value="${escapeHtml(name)}" style="flex:3; padding:6px; font-size:12px;">
-        <select class="k-act" style="flex:1; padding:6px; font-size:12px;">
-          <option value="keep" ${action === 'keep' ? 'selected' : ''}>保留</option>
-          <option value="clear" ${action === 'clear' ? 'selected' : ''}>清空</option>
-        </select>
-        <span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
-      `;
-      div.querySelector('.r-kv').addEventListener('click', () => div.remove());
-      document.getElementById('projKvList').appendChild(div);
-    }
-    document.getElementById('btnAddProjKv').addEventListener('click', (e) => {
-      e.preventDefault();
-      buildProjKvRow();
-    });
+
+	function buildProjKvRow(binding = '', name = '', action = 'keep') {
+	  const div = document.createElement('div');
+	  div.className = 'kv-row-item';
+	  div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+
+	  // KV 变量名
+	  const bindInput = document.createElement('input');
+	  bindInput.type = 'text';
+	  bindInput.className = 'k-bind';
+	  bindInput.placeholder = 'KV变量(如KV)';
+	  bindInput.value = binding == null ? '' : String(binding);
+	  bindInput.style.cssText = 'flex:2; padding:6px; font-size:12px;';
+
+	  // KV 仓库名
+	  const repoInput = document.createElement('input');
+	  repoInput.type = 'text';
+	  repoInput.className = 'k-repo';
+	  repoInput.placeholder = 'KV仓库名';
+	  repoInput.value = name == null ? '' : String(name);
+	  repoInput.style.cssText = 'flex:3; padding:6px; font-size:12px;';
+
+	  // KV 处理策略
+	  const actionSelect = document.createElement('select');
+	  actionSelect.className = 'k-act';
+	  actionSelect.style.cssText = 'flex:1; padding:6px; font-size:12px;';
+
+	  const keepOption = document.createElement('option');
+	  keepOption.value = 'keep';
+	  keepOption.textContent = '保留';
+
+	  const clearOption = document.createElement('option');
+	  clearOption.value = 'clear';
+	  clearOption.textContent = '清空';
+
+	  actionSelect.appendChild(keepOption);
+	  actionSelect.appendChild(clearOption);
+
+	  actionSelect.value = action === 'clear' ? 'clear' : 'keep';
+
+	  // 删除按钮
+	  const removeBtn = document.createElement('span');
+	  removeBtn.className = 'r-kv';
+	  removeBtn.style.cssText = 'color:#ef4444; cursor:pointer; font-size:14px; padding:4px;';
+	  removeBtn.title = '删除';
+	  removeBtn.textContent = '✖';
+
+	  removeBtn.addEventListener('click', () => {
+		div.remove();
+	  });
+
+	  // 组合元素
+	  div.appendChild(bindInput);
+	  div.appendChild(repoInput);
+	  div.appendChild(actionSelect);
+	  div.appendChild(removeBtn);
+
+	  const container = document.getElementById('projKvList');
+	  if (!container) {
+		console.error('找不到 KV 配置容器 #projKvList');
+		return;
+	  }
+
+	  container.appendChild(div);
+	}
+
 
     function buildEnvRow(containerId, name = '', value = '', action = 'keep') {
       const div = document.createElement('div');
@@ -4799,7 +4845,13 @@ function getAccountsPage() {
       })).filter(i => i.name || i.binding);
 
       const firstKv = kvs[0] || { binding: '', name: '', action: 'keep' };
+	
+	  const invalidKv = kvs.find(k => !k.binding || !k.name);
 
+	  if (invalidKv) {
+	    return alert('KV 配置不完整，请填写 KV 变量名和 KV 仓库名，或删除该配置行。');
+	  }
+	  
       const envs = Array.from(document.querySelectorAll('#projEnvList .env-row-item')).map(el => ({
         name: el.querySelector('.e-name').value.trim(),
         value: el.querySelector('.e-val').value.trim(),
