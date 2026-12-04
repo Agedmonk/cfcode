@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041416"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612041425"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4324,135 +4324,69 @@ function getAccountsPage() {
       renderBoundDomainList();
     });
 
+    function escapeAttr(text) {
+      return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
 
-	function buildProjKvRow(binding = '', name = '', action = 'keep') {
-	  const div = document.createElement('div');
-	  div.className = 'kv-row-item';
-	  div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+    function buildProjKvRow(binding = '', name = '', action = 'keep') {
+      const div = document.createElement('div');
+      div.className = 'kv-row-item';
+      div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+      div.innerHTML =
+        '<input type="text" class="k-bind" placeholder="KV变量(如KV)" style="flex:2; padding:6px; font-size:12px;">' +
+        '<input type="text" class="k-repo" placeholder="KV仓库名" style="flex:3; padding:6px; font-size:12px;">' +
+        '<select class="k-act" style="flex:1; padding:6px; font-size:12px;">' +
+          '<option value="keep">保留</option>' +
+          '<option value="clear">清空</option>' +
+        '</select>' +
+        '<span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
 
-	  // KV 变量名
-	  const bindInput = document.createElement('input');
-	  bindInput.type = 'text';
-	  bindInput.className = 'k-bind';
-	  bindInput.placeholder = 'KV变量(如KV)';
-	  bindInput.value = binding == null ? '' : String(binding);
-	  bindInput.style.cssText = 'flex:2; padding:6px; font-size:12px;';
+      div.querySelector('.k-bind').value = binding == null ? '' : String(binding);
+      div.querySelector('.k-repo').value = name == null ? '' : String(name);
+      div.querySelector('.k-act').value = action === 'clear' ? 'clear' : 'keep';
+      div.querySelector('.r-kv').addEventListener('click', () => div.remove());
+      document.getElementById('projKvList').appendChild(div);
+    }
 
-	  // KV 仓库名
-	  const repoInput = document.createElement('input');
-	  repoInput.type = 'text';
-	  repoInput.className = 'k-repo';
-	  repoInput.placeholder = 'KV仓库名';
-	  repoInput.value = name == null ? '' : String(name);
-	  repoInput.style.cssText = 'flex:3; padding:6px; font-size:12px;';
+    document.getElementById('btnAddProjKv').addEventListener('click', (e) => {
+      e.preventDefault();
+      buildProjKvRow();
+    });
 
-	  // KV 处理策略
-	  const actionSelect = document.createElement('select');
-	  actionSelect.className = 'k-act';
-	  actionSelect.style.cssText = 'flex:1; padding:6px; font-size:12px;';
+    function buildEnvRow(containerId, name = '', value = '', action = 'keep') {
+      const div = document.createElement('div');
+      div.className = 'env-row-item';
+      div.style.cssText = 'display:flex; gap:6px; align-items:center;';
+      div.innerHTML =
+        '<input type="text" class="e-name" placeholder="变量名" style="flex:2; padding:6px; font-size:12px;">' +
+        '<input type="text" class="e-val" placeholder="变量值" style="flex:3; padding:6px; font-size:12px;">' +
+        '<select class="e-act" style="flex:1; padding:6px; font-size:12px;">' +
+          '<option value="keep">保留</option>' +
+          '<option value="replace">替换</option>' +
+        '</select>' +
+        '<span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
 
-	  const keepOption = document.createElement('option');
-	  keepOption.value = 'keep';
-	  keepOption.textContent = '保留';
+      div.querySelector('.e-name').value = name == null ? '' : String(name);
+      div.querySelector('.e-val').value = value == null ? '' : String(value);
+      div.querySelector('.e-act').value = action === 'replace' ? 'replace' : 'keep';
+      div.querySelector('.r-env').addEventListener('click', () => div.remove());
+      document.getElementById(containerId).appendChild(div);
+    }
 
-	  const clearOption = document.createElement('option');
-	  clearOption.value = 'clear';
-	  clearOption.textContent = '清空';
+    document.getElementById('btnAddAccEnv').addEventListener('click', (e) => {
+      e.preventDefault();
+      buildEnvRow('accEnvList');
+    });
 
-	  actionSelect.appendChild(keepOption);
-	  actionSelect.appendChild(clearOption);
-
-	  actionSelect.value = action === 'clear' ? 'clear' : 'keep';
-
-	  // 删除按钮
-	  const removeBtn = document.createElement('span');
-	  removeBtn.className = 'r-kv';
-	  removeBtn.style.cssText = 'color:#ef4444; cursor:pointer; font-size:14px; padding:4px;';
-	  removeBtn.title = '删除';
-	  removeBtn.textContent = '✖';
-
-	  removeBtn.addEventListener('click', () => {
-		div.remove();
-	  });
-
-	  // 组合元素
-	  div.appendChild(bindInput);
-	  div.appendChild(repoInput);
-	  div.appendChild(actionSelect);
-	  div.appendChild(removeBtn);
-
-	  const container = document.getElementById('projKvList');
-	  if (!container) {
-		console.error('找不到 KV 配置容器 #projKvList');
-		return;
-	  }
-
-	  container.appendChild(div);
-	}
-    
-	function buildEnvRow(containerId, name = '', value = '', action = 'keep') {
-	  const container = document.getElementById(containerId);
-
-	  if (!container) {
-		console.error('找不到环境变量容器 #' + containerId);
-		return;
-	  }
-
-	  const div = document.createElement('div');
-	  div.className = 'env-row-item';
-	  div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-
-	  // 变量名输入框
-	  const nameInput = document.createElement('input');
-	  nameInput.type = 'text';
-	  nameInput.className = 'e-name';
-	  nameInput.placeholder = '变量名';
-	  nameInput.value = name == null ? '' : String(name);
-	  nameInput.style.cssText = 'flex:2; padding:6px; font-size:12px;';
-
-	  // 变量值输入框
-	  const valueInput = document.createElement('input');
-	  valueInput.type = 'text';
-	  valueInput.className = 'e-val';
-	  valueInput.placeholder = '变量值';
-	  valueInput.value = value == null ? '' : String(value);
-	  valueInput.style.cssText = 'flex:3; padding:6px; font-size:12px;';
-
-	  // 操作方式
-	  const actionSelect = document.createElement('select');
-	  actionSelect.className = 'e-act';
-	  actionSelect.style.cssText = 'flex:1; padding:6px; font-size:12px;';
-
-	  const keepOption = document.createElement('option');
-	  keepOption.value = 'keep';
-	  keepOption.textContent = '保留';
-
-	  const replaceOption = document.createElement('option');
-	  replaceOption.value = 'replace';
-	  replaceOption.textContent = '替换';
-
-	  actionSelect.appendChild(keepOption);
-	  actionSelect.appendChild(replaceOption);
-	  actionSelect.value = action === 'replace' ? 'replace' : 'keep';
-
-	  // 删除按钮
-	  const removeBtn = document.createElement('span');
-	  removeBtn.className = 'r-env';
-	  removeBtn.style.cssText = 'color:#ef4444; cursor:pointer; font-size:14px; padding:4px;';
-	  removeBtn.title = '删除';
-	  removeBtn.textContent = '✖';
-	  removeBtn.addEventListener('click', () => div.remove());
-
-	  div.appendChild(nameInput);
-	  div.appendChild(valueInput);
-	  div.appendChild(actionSelect);
-	  div.appendChild(removeBtn);
-
-	  container.appendChild(div);
-	}
-
-    document.getElementById('btnAddAccEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('accEnvList'); });
-    document.getElementById('btnAddProjEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('projEnvList'); });
+    document.getElementById('btnAddProjEnv').addEventListener('click', (e) => {
+      e.preventDefault();
+      buildEnvRow('projEnvList');
+    });
 
     function syncAttachGroupCheckboxes() {
       document.querySelectorAll('#attachGroupBox .att-grp-block').forEach(block => {
@@ -4889,13 +4823,7 @@ function getAccountsPage() {
       })).filter(i => i.name || i.binding);
 
       const firstKv = kvs[0] || { binding: '', name: '', action: 'keep' };
-	
-	  const invalidKv = kvs.find(k => !k.binding || !k.name);
 
-	  if (invalidKv) {
-	    return alert('KV 配置不完整，请填写 KV 变量名和 KV 仓库名，或删除该配置行。');
-	  }
-	  
       const envs = Array.from(document.querySelectorAll('#projEnvList .env-row-item')).map(el => ({
         name: el.querySelector('.e-name').value.trim(),
         value: el.querySelector('.e-val').value.trim(),
