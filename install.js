@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.5.202612041425"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.5.202612021200"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -157,20 +157,6 @@ function normalizeProjectGroups(groups = []) {
     }));
 }
 
-function normalizeQuotaProjectLabels(rawLabels = []) {
-  if (!Array.isArray(rawLabels)) return [];
-  return rawLabels
-    .filter(item => item && typeof item === "object")
-    .map((item, idx) => ({
-      id: String(item.id || `qlbl_${Date.now()}_${idx}`),
-      projectType: item.projectType === "page" ? "page" : "worker",
-      projectName: String(item.projectName || item.name || "").trim(),
-      alias: String(item.alias || item.label || "").trim(),
-      dailyQuota: Number.isFinite(Number(item.dailyQuota)) && Number(item.dailyQuota) > 0 ? Number(item.dailyQuota) : 100000
-    }))
-    .filter(item => item.projectName || item.alias);
-}
-
 function normalizeCustomDomainsList(rawDomains) {
   if (!Array.isArray(rawDomains)) return [];
   return rawDomains.map((item, idx) => {
@@ -188,50 +174,25 @@ function normalizeCustomDomainsList(rawDomains) {
   }).filter(d => d && d.domain);
 }
 
-function normalizeTokenUsageType(rawType, name = "") {
-  if (rawType === "deploy" || rawType === "query" || rawType === "other") return rawType;
-  const n = String(name || "").toLowerCase();
-  if (n.includes("查") || n.includes("query") || n.includes("读") || n.includes("read") || n.includes("用量")) return "query";
-  if (n.includes("部") || n.includes("deploy") || n.includes("写") || n.includes("write")) return "deploy";
-  return "deploy";
-}
-
 function normalizeApiTokensList(rawTokens, fallbackToken = "") {
   if (Array.isArray(rawTokens) && rawTokens.length > 0) {
     const list = rawTokens.map((item, idx) => {
       if (typeof item === "string") {
-        return {
-          id: `tok_${idx}`,
-          name: `Token ${idx + 1}`,
-          value: item.trim(),
-          active: idx === 0,
-          usageType: "deploy",
-          statusLabel: "正常"
-        };
+        return { id: `tok_${idx}`, name: `Token ${idx + 1}`, value: item.trim(), active: idx === 0 };
       }
       if (!item || typeof item !== "object") return null;
-      const tName = String(item.name || `Token ${idx + 1}`).trim();
       return {
         id: String(item.id || `tok_${idx}_${Math.random().toString(36).slice(2, 6)}`),
-        name: tName,
+        name: String(item.name || `Token ${idx + 1}`).trim(),
         value: String(item.value || item.token || "").trim(),
-        active: item.active === true,
-        usageType: normalizeTokenUsageType(item.usageType || item.purpose || item.role, tName),
-        statusLabel: String(item.statusLabel || item.statusTag || (String(item.value || item.token || "").trim() ? "有效" : "待填")).trim()
+        active: item.active === true
       };
     }).filter(t => t && (t.name || t.value));
     if (list.length > 0 && !list.some(t => t.active)) list[0].active = true;
     return list;
   }
   if (String(fallbackToken || "").trim()) {
-    return [{
-      id: "tok_default",
-      name: "默认 Token",
-      value: String(fallbackToken).trim(),
-      active: true,
-      usageType: "deploy",
-      statusLabel: "有效"
-    }];
+    return [{ id: "tok_default", name: "默认 Token", value: String(fallbackToken).trim(), active: true }];
   }
   return [];
 }
@@ -239,7 +200,7 @@ function normalizeApiTokensList(rawTokens, fallbackToken = "") {
 function getActiveApiToken(acc) {
   if (!acc) return "";
   const list = normalizeApiTokensList(acc.apiTokens, acc.token || "");
-  const active = list.find(t => t.active && (t.usageType === "deploy" || !t.usageType)) || list.find(t => t.active) || list[0];
+  const active = list.find(t => t.active) || list[0];
   return active ? active.value : (acc.token || "");
 }
 
@@ -616,11 +577,11 @@ function parseCustomDomainsInput(customDomainInput) {
 async function getStoredData(env) {
   try {
     const raw = await env.KV.get(ACCOUNTS_KEY);
-    if (!raw) return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], quotaProjectLabels: [], defaultPrefix: "", prefixes: [] };
+    if (!raw) return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], defaultPrefix: "", prefixes: [] };
     const parsed = JSON.parse(raw);
     let accounts = (parsed.accounts || []).map(a => {
       const tokens = normalizeApiTokensList(a.apiTokens, a.token || "");
-      const activeTok = tokens.find(t => t.active && (t.usageType === "deploy" || !t.usageType)) || tokens.find(t => t.active) || tokens[0];
+      const activeTok = tokens.find(t => t.active) || tokens[0];
       let domains = normalizeCustomDomainsList(a.customDomains);
       if (domains.length === 0 && a.domain) {
         domains = String(a.domain).split(/[\s,;，；]+/).map(s => s.trim()).filter(Boolean).map((d, idx) => ({
@@ -646,7 +607,6 @@ async function getStoredData(env) {
     let workerProjects = Array.isArray(parsed.workerProjects) ? parsed.workerProjects : [];
     let pageProjects = Array.isArray(parsed.pageProjects) ? parsed.pageProjects : [];
     let projectGroups = normalizeProjectGroups(parsed.projectGroups || []);
-    let quotaProjectLabels = normalizeQuotaProjectLabels(parsed.quotaProjectLabels || []);
 
     const hasLegacy = accounts.some(a => (a.workers && a.workers.length > 0) || (a.pages && a.pages.length > 0));
     if (workerProjects.length === 0 && pageProjects.length === 0 && hasLegacy) {
@@ -712,12 +672,11 @@ async function getStoredData(env) {
       workerProjects,
       pageProjects,
       projectGroups,
-      quotaProjectLabels,
       defaultPrefix: activePrefix,
       prefixes
     };
   } catch {
-    return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], quotaProjectLabels: [], defaultPrefix: "", prefixes: [] };
+    return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], defaultPrefix: "", prefixes: [] };
   }
 }
 
@@ -1563,7 +1522,6 @@ async function handleSaveGlobalProjects(request, env) {
     if (Array.isArray(body.workerProjects)) data.workerProjects = body.workerProjects;
     if (Array.isArray(body.pageProjects)) data.pageProjects = body.pageProjects;
     if (Array.isArray(body.projectGroups)) data.projectGroups = normalizeProjectGroups(body.projectGroups);
-    if (Array.isArray(body.quotaProjectLabels)) data.quotaProjectLabels = normalizeQuotaProjectLabels(body.quotaProjectLabels);
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
     return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
@@ -1577,7 +1535,7 @@ async function handlePostAccount(request, env) {
     if (!body?.identifier) return new Response(JSON.stringify({ success: false, error: "标识必填" }), { status: 400 });
     body.cfDomain = body.cfDomain === true;
     const tokens = normalizeApiTokensList(body.apiTokens, body.token || "");
-    const activeTok = tokens.find(t => t.active && (t.usageType === "deploy" || !t.usageType)) || tokens.find(t => t.active) || tokens[0];
+    const activeTok = tokens.find(t => t.active) || tokens[0];
     body.apiTokens = tokens;
     body.token = activeTok ? activeTok.value : (body.token || "");
     const domains = normalizeCustomDomainsList(body.customDomains);
@@ -2157,17 +2115,6 @@ function getMainPage() {
 // ==================== 常用部署页面（三列：项目分组列在最左 + Workers + Pages） ====================
 function getDashboardPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>常用部署</title><style>${GLOBAL_STYLE}
-    .today-usage-card { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; background: #fafbfc; overflow: hidden; }
-    .today-usage-bar { padding: 10px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; user-select: none; }
-    .today-usage-bar:hover { background: #f1f5f9; }
-    .today-usage-top { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: #1e293b; font-weight: 600; gap: 8px; }
-    .today-usage-track { width: 100%; height: 7px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
-    .today-usage-fill { height: 100%; width: 0%; background: var(--primary); border-radius: 999px; transition: width 0.25s; }
-    .today-usage-detail { display: none; padding: 10px 14px; border-top: 1px solid var(--border); background: #fff; font-size: 12px; color: #475569; line-height: 1.6; }
-    .today-usage-detail.active { display: block; }
-    .usage-detail-row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px dashed #f1f5f9; gap: 8px; }
-    .usage-detail-row:last-child { border-bottom: none; }
-
     .account-item { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; background: #fff; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
     .account-header { background: #fafbfc; padding: 12px 16px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; user-select: none; transition: 0.2s; }
     .account-header:hover { background: #f1f2f6; }
@@ -2215,18 +2162,6 @@ function getDashboardPage() {
   <div class="container">
     <div class="card">
       <h2>📋 常用部署清单</h2>
-      <div class="today-usage-card">
-        <div class="today-usage-bar" id="todayUsageBar" title="点击展开/收起今日用量明细">
-          <div class="today-usage-top">
-            <span id="todayUsageSummary">📊 今日用量加载中...</span>
-            <span id="todayUsageArrow" style="color:#94a3b8; font-size:11px;">▼ 明细</span>
-          </div>
-          <div class="today-usage-track">
-            <div class="today-usage-fill" id="todayUsageFill"></div>
-          </div>
-        </div>
-        <div class="today-usage-detail" id="todayUsageDetail"></div>
-      </div>
       <div id="accountList"></div>
       <button id="btnDeploySelected" class="btn-primary deploy-btn">一键部署所选项目</button>
       <div style="margin-top: 15px;">
@@ -2246,85 +2181,6 @@ function getDashboardPage() {
     let allWorkerProjects = [];
     let allPageProjects = [];
     let allProjectGroups = [];
-    let allQuotaProjectLabels = [];
-
-    function getBeijingDateStr() {
-      const d = new Date(Date.now() + 8 * 3600000);
-      const pad = n => n.toString().padStart(2, '0');
-      return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
-    }
-
-    function findProjectAlias(name, type) {
-      const n = String(name || '').trim().toLowerCase();
-      if (!n) return '';
-      const matched = (allQuotaProjectLabels || []).find(item =>
-        String(item.projectName || '').trim().toLowerCase() === n &&
-        (!item.projectType || !type || item.projectType === type)
-      ) || (allQuotaProjectLabels || []).find(item =>
-        String(item.projectName || '').trim().toLowerCase() === n
-      );
-      return matched ? (matched.alias || '') : '';
-    }
-
-    async function loadTodayUsage() {
-      try {
-        const res = await fetch('/api/records');
-        const data = await res.json();
-        const records = (data && data.success && Array.isArray(data.records)) ? data.records : [];
-        const todayStr = getBeijingDateStr();
-        const todayRecs = records.filter(r => String(r.time || '').startsWith(todayStr));
-        const okCount = todayRecs.filter(r => r.status === '成功').length;
-        const failCount = todayRecs.length - okCount;
-        const dailyCap = 100;
-        const pct = Math.min(100, Math.round((todayRecs.length / dailyCap) * 100));
-
-        const summaryEl = document.getElementById('todayUsageSummary');
-        const fillEl = document.getElementById('todayUsageFill');
-        const detailEl = document.getElementById('todayUsageDetail');
-        if (summaryEl) {
-          summaryEl.textContent = '📊 今日用量 (' + todayStr + ')：共 ' + todayRecs.length + ' 次（成功 ' + okCount + ' / 失败 ' + failCount + '） · 占比 ' + pct + '%';
-        }
-        if (fillEl) fillEl.style.width = pct + '%';
-
-        if (detailEl) {
-          if (todayRecs.length === 0) {
-            detailEl.innerHTML = '<div style="color:#94a3b8;">今日暂无部署记录明细</div>';
-          } else {
-            const byProj = new Map();
-            todayRecs.forEach(r => {
-              const pName = r.projectName || '未命名项目';
-              const alias = findProjectAlias(pName, (r.method || '').toLowerCase() === 'pages' ? 'page' : 'worker');
-              const label = alias ? (pName + ' [' + alias + ']') : pName;
-              const cur = byProj.get(label) || { total: 0, ok: 0, fail: 0, lastTime: r.time || '' };
-              cur.total++;
-              if (r.status === '成功') cur.ok++; else cur.fail++;
-              if ((r.time || '') > cur.lastTime) cur.lastTime = r.time || '';
-              byProj.set(label, cur);
-            });
-            let rowsHtml = '';
-            byProj.forEach((st, label) => {
-              rowsHtml += '<div class="usage-detail-row">' +
-                '<span><b>' + escapeHtml(label) + '</b> <span style="color:#94a3b8;font-size:11px;">(' + escapeHtml(st.lastTime.slice(11)) + ')</span></span>' +
-                '<span>' + st.total + ' 次 (成 ' + st.ok + ' / 败 ' + st.fail + ')</span>' +
-              '</div>';
-            });
-            detailEl.innerHTML = rowsHtml;
-          }
-        }
-      } catch (e) {
-        const summaryEl = document.getElementById('todayUsageSummary');
-        if (summaryEl) summaryEl.textContent = '📊 今日用量：读取失败';
-      }
-    }
-
-    document.getElementById('todayUsageBar')?.addEventListener('click', function () {
-      const detail = document.getElementById('todayUsageDetail');
-      const arrow = document.getElementById('todayUsageArrow');
-      if (!detail) return;
-      const next = !detail.classList.contains('active');
-      detail.classList.toggle('active', next);
-      if (arrow) arrow.textContent = next ? '▲ 收起' : '▼ 明细';
-    });
 
     async function loadAccounts() {
       const res = await fetch('/api/accounts');
@@ -2334,9 +2190,7 @@ function getDashboardPage() {
         allWorkerProjects = data.workerProjects || [];
         allPageProjects = data.pageProjects || [];
         allProjectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
-        allQuotaProjectLabels = Array.isArray(data.quotaProjectLabels) ? data.quotaProjectLabels : [];
         renderAccounts();
-        loadTodayUsage();
       }
     }
     function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
@@ -2362,7 +2216,7 @@ function getDashboardPage() {
     function getActiveTokenForAccount(acc) {
       if (!acc) return '';
       if (Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0) {
-        const act = acc.apiTokens.find(t => t.active && (t.usageType === 'deploy' || !t.usageType)) || acc.apiTokens.find(t => t.active) || acc.apiTokens[0];
+        const act = acc.apiTokens.find(t => t.active) || acc.apiTokens[0];
         if (act && act.value) return act.value;
       }
       return acc.token || '';
@@ -2799,7 +2653,6 @@ function getDashboardPage() {
 
       output.value += '\\n========== 部署结束 ==========\\n';
       btn.disabled = false;
-      loadTodayUsage();
     });
 
     loadAccounts();
@@ -2874,10 +2727,6 @@ function getAccountsPage() {
     .tag-pill.domain { background: #ecfdf5; color: #047857; border: 1px solid #d1fae5; }
     .tag-pill.cf-on { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
     .tag-pill.cf-off { background: #f1f5f9; color: #64748b; }
-
-    .tok-status-pill { font-size: 10.5px; padding: 2px 6px; border-radius: 4px; font-weight: 500; flex-shrink: 0; }
-    .tok-status-ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-    .tok-status-empty { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
 
     .attach-box { background: #f8fafc; padding: 10px; border: 1px solid #e2e8f0; border-radius: 6px; max-height: 220px; overflow-y: auto; }
     .attach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
@@ -2978,23 +2827,6 @@ function getAccountsPage() {
         </div>
         <div id="zoneGroupBody" class="zone-body">
           <div id="projectGroupList"></div>
-        </div>
-      </div>
-
-      <!-- ==================== 额度项目标签设置区 ==================== -->
-      <div class="zone-card">
-        <div class="zone-header" data-zone="zoneQuotaAliasBody">
-          <div class="zone-title">🏷️ 额度项目标签设置 <span class="zone-badge" id="zoneQuotaAliasCount">0 项</span></div>
-          <div class="zone-header-right">
-            <button id="btnAddQuotaAlias" class="btn-primary" style="padding: 6px 12px; font-size: 12px;">➕ 添加别名</button>
-            <span class="zone-arrow">▼</span>
-          </div>
-        </div>
-        <div id="zoneQuotaAliasBody" class="zone-body">
-          <div id="quotaAliasList"></div>
-          <div style="margin-top:10px; display:flex; justify-content:flex-end;">
-            <button id="btnSaveQuotaAliases" class="btn-primary" style="padding: 7px 16px; font-size: 12px;">保存项目别名</button>
-          </div>
         </div>
       </div>
 
@@ -3304,7 +3136,6 @@ function getAccountsPage() {
     let workerProjects = [];
     let pageProjects = [];
     let projectGroups = [];
-    let quotaProjectLabels = [];
     let sysDefaultPrefix = "";
     let prefixList = [];
     let draftPrefixes = [];
@@ -3324,7 +3155,6 @@ function getAccountsPage() {
       zone2Body: false,
       zone3Body: false,
       zoneGroupBody: false,
-      zoneQuotaAliasBody: false,
       zonePrefixBody: false,
       hiddenWorker: false,
       hiddenPage: false,
@@ -3413,7 +3243,6 @@ function getAccountsPage() {
         workerProjects = data.workerProjects || [];
         pageProjects = data.pageProjects || [];
         projectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
-        quotaProjectLabels = Array.isArray(data.quotaProjectLabels) ? data.quotaProjectLabels : [];
         prefixList = Array.isArray(data.prefixes) ? data.prefixes.map(ensureTrailingSlash).filter(Boolean) : [];
         sysDefaultPrefix = ensureTrailingSlash(data.defaultPrefix || "");
         if (sysDefaultPrefix && !prefixList.includes(sysDefaultPrefix)) {
@@ -3433,7 +3262,7 @@ function getAccountsPage() {
       const res = await fetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workerProjects, pageProjects, projectGroups, quotaProjectLabels })
+        body: JSON.stringify({ workerProjects, pageProjects, projectGroups })
       });
       return await res.json();
     }
@@ -3471,7 +3300,7 @@ function getAccountsPage() {
 
     function getAccActiveTokenName(acc) {
       if (Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0) {
-        const act = acc.apiTokens.find(t => t.active && (t.usageType === 'deploy' || !t.usageType)) || acc.apiTokens.find(t => t.active) || acc.apiTokens[0];
+        const act = acc.apiTokens.find(t => t.active) || acc.apiTokens[0];
         return act ? (act.name || '未命名 Token') : '未设置';
       }
       return acc.token ? '默认 Token' : '未设置';
@@ -3482,82 +3311,11 @@ function getAccountsPage() {
       document.getElementById('zone2Count').textContent = workerProjects.length + ' 项';
       document.getElementById('zone3Count').textContent = pageProjects.length + ' 项';
       document.getElementById('zoneGroupCount').textContent = projectGroups.length + ' 组';
-      document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
       renderAccounts();
       renderGlobalProjects('worker');
       renderGlobalProjects('page');
       renderProjectGroups();
-      renderQuotaAliasList();
     }
-
-    // ==================== 额度项目标签设置区 ====================
-    function syncQuotaAliasFromDom() {
-      const rows = document.querySelectorAll('#quotaAliasList .qlbl-row');
-      quotaProjectLabels = Array.from(rows).map((row, idx) => ({
-        id: row.dataset.id || ('qlbl_' + idx),
-        projectType: row.querySelector('.qlbl-type').value === 'page' ? 'page' : 'worker',
-        projectName: row.querySelector('.qlbl-name').value.trim(),
-        alias: row.querySelector('.qlbl-alias').value.trim(),
-        dailyQuota: Math.max(1, parseInt(row.querySelector('.qlbl-quota').value, 10) || 100000)
-      })).filter(x => x.projectName || x.alias);
-    }
-
-    function renderQuotaAliasList() {
-      const box = document.getElementById('quotaAliasList');
-      if (!box) return;
-      box.innerHTML = '';
-      if (!quotaProjectLabels.length) {
-        box.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:12px; padding:10px;">暂无项目别名配置，点击右上角“添加别名”进行设置。</div>';
-        return;
-      }
-      quotaProjectLabels.forEach((item, idx) => {
-        const row = document.createElement('div');
-        row.className = 'list-item-card qlbl-row';
-        row.dataset.id = item.id || ('qlbl_' + idx);
-        row.innerHTML =
-          '<select class="qlbl-type" style="width:92px; padding:6px 8px; font-size:12px; background:#fff;">' +
-            '<option value="worker" ' + (item.projectType !== 'page' ? 'selected' : '') + '>Worker</option>' +
-            '<option value="page" ' + (item.projectType === 'page' ? 'selected' : '') + '>Pages</option>' +
-          '</select>' +
-          '<input type="text" class="qlbl-name" placeholder="原项目名称" value="' + escapeHtml(item.projectName || '') + '" style="flex:1.5; min-width:120px; padding:6px 8px; font-size:12px; background:#fff;">' +
-          '<input type="text" class="qlbl-alias" placeholder="项目别名/标签" value="' + escapeHtml(item.alias || '') + '" style="flex:1.5; min-width:120px; padding:6px 8px; font-size:12px; background:#fff;">' +
-          '<input type="number" class="qlbl-quota" placeholder="日额度" value="' + escapeHtml(item.dailyQuota || 100000) + '" style="width:105px; padding:6px 8px; font-size:12px; background:#fff;">' +
-          '<button type="button" class="btn-icon qlbl-del" style="color:#ef4444" title="删除">' + ICONS.del + '</button>';
-        row.querySelector('.qlbl-del').addEventListener('click', () => {
-          syncQuotaAliasFromDom();
-          quotaProjectLabels.splice(idx, 1);
-          document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
-          renderQuotaAliasList();
-        });
-        box.appendChild(row);
-      });
-    }
-
-    document.getElementById('btnAddQuotaAlias').addEventListener('click', (e) => {
-      e.stopPropagation();
-      syncQuotaAliasFromDom();
-      quotaProjectLabels.push({
-        id: 'qlbl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-        projectType: 'worker',
-        projectName: '',
-        alias: '',
-        dailyQuota: 100000
-      });
-      setZoneExpanded('zoneQuotaAliasBody', true);
-      document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
-      renderQuotaAliasList();
-    });
-
-    document.getElementById('btnSaveQuotaAliases').addEventListener('click', async () => {
-      syncQuotaAliasFromDom();
-      const res = await saveGlobalProjectsToServer();
-      if (res.success) {
-        document.getElementById('zoneQuotaAliasCount').textContent = quotaProjectLabels.length + ' 项';
-        alert('✅ 项目别名已保存');
-      } else {
-        alert('❌ 保存失败');
-      }
-    });
 
     // ==================== 渲染第一区：服务器组 ====================
     function renderAccounts() {
@@ -3991,7 +3749,7 @@ function getAccountsPage() {
       }
     });
 
-/* 缺省前缀下拉切换与设置弹窗逻辑 */
+    /* 缺省前缀下拉切换与设置弹窗逻辑 */
     document.getElementById('sysDefaultPrefixSelect').addEventListener('change', async function () {
       const selectedVal = ensureTrailingSlash(this.value);
       sysDefaultPrefix = selectedVal;
@@ -4231,7 +3989,7 @@ function getAccountsPage() {
       const rows = document.querySelectorAll('#boundDomainList .dom-row-item');
       if (rows.length !== draftBoundDomains.length) return;
       rows.forEach((row, idx) => {
-        draftBoundDomains[idx].domain = row.querySelector('.dom-val-inp').value.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').toLowerCase();
+        draftBoundDomains[idx].domain = row.querySelector('.dom-val-inp').value.trim().replace(/^https?:\\/\\//i, '').replace(/\\/$/, '').toLowerCase();
         draftBoundDomains[idx].show = row.querySelector('.dom-show-cb').checked;
       });
       const shownSet = new Set(draftBoundDomains.filter(d => d.show && d.domain).map(d => d.domain));
@@ -4324,35 +4082,22 @@ function getAccountsPage() {
       renderBoundDomainList();
     });
 
-    function escapeAttr(text) {
-      return String(text == null ? '' : text)
-        .replace(/&/g, '&amp;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-    }
-
     function buildProjKvRow(binding = '', name = '', action = 'keep') {
       const div = document.createElement('div');
       div.className = 'kv-row-item';
       div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML =
-        '<input type="text" class="k-bind" placeholder="KV变量(如KV)" style="flex:2; padding:6px; font-size:12px;">' +
-        '<input type="text" class="k-repo" placeholder="KV仓库名" style="flex:3; padding:6px; font-size:12px;">' +
-        '<select class="k-act" style="flex:1; padding:6px; font-size:12px;">' +
-          '<option value="keep">保留</option>' +
-          '<option value="clear">清空</option>' +
-        '</select>' +
-        '<span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
-
-      div.querySelector('.k-bind').value = binding == null ? '' : String(binding);
-      div.querySelector('.k-repo').value = name == null ? '' : String(name);
-      div.querySelector('.k-act').value = action === 'clear' ? 'clear' : 'keep';
+      div.innerHTML = \`
+        <input type="text" class="k-bind" placeholder="KV变量(如KV)" value="\${escapeHtml(binding)}" style="flex:2; padding:6px; font-size:12px;">
+        <input type="text" class="k-repo" placeholder="KV仓库名" value="\${escapeHtml(name)}" style="flex:3; padding:6px; font-size:12px;">
+        <select class="k-act" style="flex:1; padding:6px; font-size:12px;">
+          <option value="keep" \${action === 'keep' ? 'selected' : ''}>保留</option>
+          <option value="clear" \${action === 'clear' ? 'selected' : ''}>清空</option>
+        </select>
+        <span class="r-kv" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
+      \`;
       div.querySelector('.r-kv').addEventListener('click', () => div.remove());
       document.getElementById('projKvList').appendChild(div);
     }
-
     document.getElementById('btnAddProjKv').addEventListener('click', (e) => {
       e.preventDefault();
       buildProjKvRow();
@@ -4362,31 +4107,20 @@ function getAccountsPage() {
       const div = document.createElement('div');
       div.className = 'env-row-item';
       div.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      div.innerHTML =
-        '<input type="text" class="e-name" placeholder="变量名" style="flex:2; padding:6px; font-size:12px;">' +
-        '<input type="text" class="e-val" placeholder="变量值" style="flex:3; padding:6px; font-size:12px;">' +
-        '<select class="e-act" style="flex:1; padding:6px; font-size:12px;">' +
-          '<option value="keep">保留</option>' +
-          '<option value="replace">替换</option>' +
-        '</select>' +
-        '<span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>';
-
-      div.querySelector('.e-name').value = name == null ? '' : String(name);
-      div.querySelector('.e-val').value = value == null ? '' : String(value);
-      div.querySelector('.e-act').value = action === 'replace' ? 'replace' : 'keep';
+      div.innerHTML = \`
+        <input type="text" class="e-name" placeholder="变量名" value="\${escapeHtml(name)}" style="flex:2; padding:6px; font-size:12px;">
+        <input type="text" class="e-val" placeholder="变量值" value="\${escapeHtml(value)}" style="flex:3; padding:6px; font-size:12px;">
+        <select class="e-act" style="flex:1; padding:6px; font-size:12px;">
+          <option value="keep" \${action === 'keep' ? 'selected' : ''}>保留</option>
+          <option value="replace" \${action === 'replace' ? 'selected' : ''}>替换</option>
+        </select>
+        <span class="r-env" style="color:#ef4444; cursor:pointer; font-size:14px; padding:4px;" title="删除">✖</span>
+      \`;
       div.querySelector('.r-env').addEventListener('click', () => div.remove());
       document.getElementById(containerId).appendChild(div);
     }
-
-    document.getElementById('btnAddAccEnv').addEventListener('click', (e) => {
-      e.preventDefault();
-      buildEnvRow('accEnvList');
-    });
-
-    document.getElementById('btnAddProjEnv').addEventListener('click', (e) => {
-      e.preventDefault();
-      buildEnvRow('projEnvList');
-    });
+    document.getElementById('btnAddAccEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('accEnvList'); });
+    document.getElementById('btnAddProjEnv').addEventListener('click', (e) => { e.preventDefault(); buildEnvRow('projEnvList'); });
 
     function syncAttachGroupCheckboxes() {
       document.querySelectorAll('#attachGroupBox .att-grp-block').forEach(block => {
@@ -4608,7 +4342,7 @@ function getAccountsPage() {
           show: d.show === true
         }));
       } else if (acc.domain) {
-        draftBoundDomains = String(acc.domain).split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map((d, idx) => ({
+        draftBoundDomains = String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map((d, idx) => ({
           id: 'dom_leg_' + idx,
           domain: d,
           show: true
@@ -5118,7 +4852,7 @@ function getRecordsPage() {
         btn.addEventListener('click', () => {
           const item = currentFilteredRecords[parseInt(btn.dataset.idx)];
           document.getElementById('recordLogTitle').textContent = '部署日志：' + (item.projectName || '') + ' (' + (item.time || '') + ')';
-          document.getElementById('recordLogText').value = (item.logs && item.logs.length) ? item.logs.join('\n') : '无日志详情';
+          document.getElementById('recordLogText').value = (item.logs && item.logs.length) ? item.logs.join('\\n') : '无日志详情';
           document.getElementById('recordLogModal').classList.add('active');
         });
       });
@@ -5131,7 +4865,7 @@ function getRecordsPage() {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&apos;')
-        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+        .replace(/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]/g, '');
     }
 
     function colIndexToLetters(idx) {
@@ -5239,10 +4973,10 @@ function getRecordsPage() {
         const kvList = normalizeKvItems(r);
         const envList = normalizeEnvItems(r);
 
-        const kvVarsStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.name || '')).join('\n');
-        const kvReposStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.repo || '') + (k.action ? ' (' + k.action + ')' : '')).join('\n');
-        const envVarsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.name || '')).join('\n');
-        const envValsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.value ?? '')).join('\n');
+        const kvVarsStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.name || '')).join('\\n');
+        const kvReposStr = kvList.map(k => (k.isNew ? '[新] ' : '[原] ') + (k.repo || '') + (k.action ? ' (' + k.action + ')' : '')).join('\\n');
+        const envVarsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.name || '')).join('\\n');
+        const envValsStr = envList.map(e => (e.isNew ? '[新] ' : '[原] ') + (e.value ?? '')).join('\\n');
 
         rows.push([
           r.time || '',
@@ -5260,7 +4994,7 @@ function getRecordsPage() {
           r.sourceUrl || '',
           r.duration || '',
           r.triggerSource || '',
-          Array.isArray(r.logs) ? r.logs.join('\n') : ''
+          Array.isArray(r.logs) ? r.logs.join('\\n') : ''
         ]);
       });
 
@@ -5313,22 +5047,22 @@ function getRecordsPage() {
 
       const workbookRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/>' +
-        '<Relationship Id="rId2" Target="styles.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"/>' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
         '</Relationships>';
 
       const rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rId1" Target="xl/workbook.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/>' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
         '</Relationships>';
 
       const contentTypesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
-        '<Default ContentType="application/vnd.openxmlformats-package.relationships+xml" Extension="rels"/>' +
-        '<Default ContentType="application/xml" Extension="xml"/>' +
-        '<Override ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" PartName="/xl/workbook.xml"/>' +
-        '<Override ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" PartName="/xl/worksheets/sheet1.xml"/>' +
-        '<Override ContentType="application/vnd.openxmlformats-officedocument.styles+xml" PartName="/xl/styles.xml"/>' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.styles+xml"/>' +
         '</Types>';
 
       const blob = createZipStore([
