@@ -10,9 +10,18 @@ export default {
       if (path.length > 1 && path.endsWith('/')) {
         path = path.slice(0, -1);
       }
-      
+
       const hostname = url.hostname;
       const segments = path.split('/').filter(Boolean);
+
+      // --- 新增：外部 Token 用量查询接口 ---
+      // 支持 /usage/token=cfut_xxx、/usage/cfut_xxx、/usage?token=cfut_xxx（及 /NicholasLai/usage/...）
+      const isRootUsage = segments[0] === 'usage';
+      const isPrefixedUsage = segments[0] === 'NicholasLai' && segments[1] === 'usage';
+      if (isRootUsage || isPrefixedUsage) {
+        const usageSegments = isRootUsage ? segments.slice(1) : segments.slice(2);
+        return await handleExternalTokenUsage(request, env, url, usageSegments);
+      }
 
       if (segments[0] !== 'NicholasLai') {
         return Response.redirect(getMainDomainUrl(hostname), 302);
@@ -29,7 +38,7 @@ export default {
           if (action === 'restore' && request.method === 'POST') return await handleRestoreSettings(request, env);
           if (action === 'export' && request.method === 'GET') return await handleExportSettings(env);
           if (action === 'import' && request.method === 'POST') return await handleImportSettings(request, env);
-          
+
           if (request.method === 'POST') return await handleSaveSettings(request, env);
           return await handleSettingPage(env);
         }
@@ -49,17 +58,101 @@ export default {
   }
 };
 
+// ==================== 外部 Token 用量查询 ====================
+function extractTokenFromUsageRequest(url, usageSegments) {
+  const queryToken = url.searchParams.get('token');
+  if (queryToken) return decodeURIComponent(queryToken).trim();
+
+  if (usageSegments && usageSegments.length > 0) {
+    const rawSeg = decodeURIComponent(usageSegments[0]).trim();
+    if (rawSeg.startsWith('token=')) {
+      return rawSeg.slice('token='.length).trim();
+    }
+    if (rawSeg) {
+      return rawSeg;
+    }
+  }
+  return '';
+}
+
+async function resolveAccountIdForToken(apiToken, env) {
+  try {
+    const configData = JSON.parse((await env.KV_DATA.get('WORKER_CONFIG')) || '[]');
+    const matched = Array.isArray(configData)
+      ? configData.find(item => item && item.apiKey && item.apiKey.trim() === apiToken && item.userId)
+      : null;
+    if (matched?.userId) return String(matched.userId).trim();
+  } catch (_) {}
+
+  const res = await fetch('https://api.cloudflare.com/client/v4/accounts?page=1&per_page=20', {
+    headers: {
+      'Authorization': `Bearer ${apiToken}`,
+      'Content-Type': 'application/json'
+    }
+  });
+  if (!res.ok) return '';
+  const data = await res.json();
+  const firstAccount = Array.isArray(data?.result) ? data.result[0] : null;
+  return firstAccount?.id ? String(firstAccount.id) : '';
+}
+
+async function handleExternalTokenUsage(request, env, url, usageSegments) {
+  const corsHeaders = {
+    'Content-Type': 'application/json;charset=UTF-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS'
+  };
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  const token = extractTokenFromUsageRequest(url, usageSegments);
+  if (!token) {
+    return new Response(
+      JSON.stringify({ code: 400, error: '缺少 token 参数，请使用 /usage/token=cfut... 或 ?token=cfut...' }),
+      { status: 400, headers: corsHeaders }
+    );
+  }
+
+  const accountId = (url.searchParams.get('account_id') || '').trim() || await resolveAccountIdForToken(token, env);
+  if (!accountId) {
+    return new Response(
+      JSON.stringify({ code: 401, error: '无法通过该 Token 获取 Cloudflare Account ID，请检查 Token 权限或传入 ?account_id=' }),
+      { status: 401, headers: corsHeaders }
+    );
+  }
+
+  const [workerResult, pagesResult] = await Promise.all([
+    fetchWorkerProjectsUsage(accountId, token, {}),
+    fetchPagesProjectsUsage(accountId, token, {})
+  ]);
+
+  const workerUsage = workerResult.count ?? 0;
+  const pagesUsage = pagesResult.count ?? 0;
+
+  return new Response(
+    JSON.stringify({
+      code: 200,
+      worker: workerUsage,
+      pages: pagesUsage,
+      total: workerUsage + pagesUsage,
+      accountId
+    }),
+    { status: 200, headers: corsHeaders }
+  );
+}
+
 // ==================== 数据备份与导入导出功能 ====================
 async function handleBackupSettings(env) {
   const data = await env.KV_DATA.get('WORKER_CONFIG');
   if (!data) return new Response(JSON.stringify({ error: '没有需要备份的数据' }), { status: 400 });
-  
-  // 生成东八区时间作为后缀
+
   const tzOffset = 8 * 60 * 60 * 1000;
   const localDate = new Date(Date.now() + tzOffset);
   const timeStr = localDate.toISOString().replace('T', '_').replace(/:/g, '-').split('.')[0];
   const key = `backup_${timeStr}`;
-  
+
   await env.KV_DATA.put(key, data);
   return new Response(JSON.stringify({ success: true, key }), { headers: { 'Content-Type': 'application/json' } });
 }
@@ -75,7 +168,7 @@ async function handleRestoreSettings(request, env) {
   if (!key) return new Response(JSON.stringify({ error: '缺少备份键名' }), { status: 400 });
   const data = await env.KV_DATA.get(key);
   if (!data) return new Response(JSON.stringify({ error: '找不到对应的备份' }), { status: 404 });
-  
+
   await env.KV_DATA.put('WORKER_CONFIG', data);
   return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
 }
@@ -175,7 +268,7 @@ async function fetchWorkerProjectsUsage(userId, apiKey, aliasMap = {}) {
 
   const debugErrors = [];
   const workerList = await fetchWorkerList(userId, apiKey);
-  
+
   let workersAggregated = [];
   const aggQuery = `
     query { viewer { accounts(filter: {accountTag: "${userId}"}) {
@@ -268,7 +361,7 @@ async function fetchPagesProjectsUsage(userId, apiKey, aliasMap = {}) {
 
   const debugErrors = [];
   const pagesList = await fetchPagesList(userId, apiKey);
-  
+
   let pagesData = [];
   let result = await fetchGQL(`
     query { viewer { accounts(filter: {accountTag: "${userId}"}) {
@@ -397,14 +490,13 @@ const frontEndScript = `
   setInterval(updateCountdowns, 1000);
   updateCountdowns();
 
-  // 弹窗控制
   document.addEventListener('click', (e) => {
     const item = e.target.closest('.project-item');
     if (item) {
       document.getElementById('modalName').textContent = item.dataset.name;
       document.getElementById('modalRawName').textContent = item.dataset.raw;
       document.getElementById('modalCount').textContent = Number(item.dataset.count).toLocaleString() + ' 次';
-      
+
       const modal = document.getElementById('detailsModal');
       const modalContent = modal.querySelector('.modal-content-scale');
       modal.classList.remove('hidden');
@@ -455,15 +547,14 @@ function generateCardHtml(tag, usageData, quota = 100000) {
     </div>
   `;
 
-  const workersHtml = workersDetails.length ? workersDetails.map(w => renderItem(w, 'text-emerald-600', 'bg-emerald-500')).join('') 
+  const workersHtml = workersDetails.length ? workersDetails.map(w => renderItem(w, 'text-emerald-600', 'bg-emerald-500')).join('')
     : `<div class="text-xs text-gray-400 text-center py-6">${workerCount > 0 ? '有用量但项目列表获取失败' : '暂无 Workers 项目'}</div>`;
-  const pagesHtml = pagesDetails.length ? pagesDetails.map(p => renderItem(p, 'text-blue-600', 'bg-blue-500')).join('') 
+  const pagesHtml = pagesDetails.length ? pagesDetails.map(p => renderItem(p, 'text-blue-600', 'bg-blue-500')).join('')
     : `<div class="text-xs text-gray-400 text-center py-6">${pagesCount > 0 ? '有用量但项目列表获取失败' : '暂无 Pages 项目'}</div>`;
 
   const detailsHtml = `
     <div class="mt-2 pt-4 border-t border-gray-100">
       <div class="grid grid-cols-2 gap-3">
-        <!-- 左：全部 Workers -->
         <div class="rounded-lg border border-gray-100 bg-white overflow-hidden flex flex-col shadow-sm">
           <div class="px-3 py-2 bg-gray-50 border-b border-gray-100 flex justify-between items-center">
             <div class="flex items-center gap-1.5">
@@ -473,7 +564,6 @@ function generateCardHtml(tag, usageData, quota = 100000) {
           </div>
           <div class="p-1.5 space-y-1 max-h-64 overflow-y-auto custom-scrollbar">${workersHtml}</div>
         </div>
-        <!-- 右：全部 Pages -->
         <div class="rounded-lg border border-gray-100 bg-white overflow-hidden flex flex-col shadow-sm">
           <div class="px-3 py-2 bg-gray-50 border-b border-gray-100 flex justify-between items-center">
             <div class="flex items-center gap-1.5">
@@ -605,9 +695,9 @@ function buildPageLayout(title, contentHtml, isSubPage = false) {
 // --- API 处理逻辑 ---
 async function handleGlobalApi(env) {
   const configData = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
-  const visibleData = configData.filter(c => c.showOnHome !== false); 
+  const visibleData = configData.filter(c => c.showOnHome !== false);
   const quota = 100000;
-  
+
   const results = await Promise.all(visibleData.map(async (item) => {
     if (!item.tag) return null;
     const usage = await fetchWorkerUsageCount(item.userId, item.apiKey, item.aliases || {});
@@ -641,7 +731,7 @@ async function handleSpecificApi(env, targetTag) {
 async function handleDisplayPage(env) {
   const configData = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
   const displayData = configData.filter(item => item.showOnHome !== false);
-  
+
   if (displayData.length === 0) {
     const emptyHtml = `<div class="text-center py-20 text-gray-500">暂无需要展示的项目，请前往配置页添加。</div>`;
     return new Response(buildPageLayout("Cloudflare 用量概览", emptyHtml, false), { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
@@ -651,10 +741,10 @@ async function handleDisplayPage(env) {
     const usage = await fetchWorkerUsageCount(item.userId, item.apiKey, item.aliases || {});
     return generateCardHtml(item.tag, usage, 100000);
   });
-  
+
   const resolvedCards = await Promise.all(cardsHtmlPromise);
   const contentHtml = `<div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 w-full">${resolvedCards.join('')}</div>`;
-  
+
   return new Response(buildPageLayout("Cloudflare 用量概览", contentHtml, false), { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
 }
 
@@ -665,7 +755,7 @@ async function handleSpecificDisplayPage(env, targetTag, hostname) {
   if (!item) return Response.redirect(getMainDomainUrl(hostname), 302);
   const usage = await fetchWorkerUsageCount(item.userId, item.apiKey, item.aliases || {});
   const cardHtml = generateCardHtml(item.tag, usage, 100000);
-  
+
   const html = `
     <!DOCTYPE html>
     <html lang="zh-CN">
@@ -690,7 +780,6 @@ async function handleSpecificDisplayPage(env, targetTag, hostname) {
         </div>
         ${cardHtml}
       </div>
-      <!-- 注入简易弹窗 -->
       <div id="detailsModal" class="fixed inset-0 z-50 hidden bg-gray-900 bg-opacity-40 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target === this) closeModal()">
         <div class="modal-content-scale bg-white rounded-lg shadow-xl w-full max-w-sm overflow-hidden transform transition-all duration-300">
            <div class="p-5 space-y-4">
@@ -711,7 +800,7 @@ async function handleSpecificDisplayPage(env, targetTag, hostname) {
 // --- 设置页逻辑 ---
 async function handleSettingPage(env) {
   let data = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
-  if(data.length === 0) data.push({ id: generateId(), tag: '', userId: '', apiKey: '', showOnHome: true, aliases: {} });
+  if (data.length === 0) data.push({ id: generateId(), tag: '', userId: '', apiKey: '', showOnHome: true, aliases: {} });
 
   const usagePromises = data.map(item => {
     if (item.userId && item.apiKey) return fetchWorkerUsageCount(item.userId, item.apiKey, {});
@@ -733,8 +822,8 @@ async function handleSettingPage(env) {
     let aliasRowsHtml = Array.from(rawNames).map(rawName => {
       const currentAlias = existingAliases[rawName] || '';
       const reqCount = countMap[rawName];
-      const reqBadge = reqCount !== undefined 
-        ? `<span class="bg-blue-50 text-blue-600 text-[10px] px-1.5 py-0.5 rounded border border-blue-100 font-mono tracking-tight whitespace-nowrap">${reqCount.toLocaleString()} 次</span>` 
+      const reqBadge = reqCount !== undefined
+        ? `<span class="bg-blue-50 text-blue-600 text-[10px] px-1.5 py-0.5 rounded border border-blue-100 font-mono tracking-tight whitespace-nowrap">${reqCount.toLocaleString()} 次</span>`
         : `<span class="bg-gray-50 text-gray-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-200 font-mono tracking-tight whitespace-nowrap">无流量</span>`;
 
       return `
@@ -763,7 +852,6 @@ async function handleSettingPage(env) {
             <span class="node-title-display text-sm font-medium text-gray-700 truncate">${tagDisplay}</span>
             <span class="text-red-500 text-xs hidden-label flex-shrink-0 ${isShow ? 'hidden' : ''}">[隐藏]</span>
           </div>
-          
           <div class="flex items-center space-x-3 text-gray-400" onclick="event.stopPropagation()">
             <button type="button" class="hover:text-gray-700 transition" onclick="moveUp(this)" title="向上移动"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg></button>
             <button type="button" class="hover:text-gray-700 transition" onclick="moveDown(this)" title="向下移动"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg></button>
@@ -772,13 +860,11 @@ async function handleSettingPage(env) {
             <svg class="w-4 h-4 transition-transform duration-200 chevron-icon cursor-pointer" onclick="toggleNode(this.closest('.node-card').querySelector('.node-header'))" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
           </div>
         </div>
-        
         <div class="node-content hidden p-5 bg-gray-50/50 border-t border-gray-100">
           <label class="flex items-center space-x-1.5 text-sm font-medium text-gray-600 mb-4 cursor-pointer select-none">
             <input type="checkbox" class="show-on-home-checkbox w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer" ${isShow ? 'checked' : ''} onchange="updateHiddenLabel(this)">
             <span>在主页展示该节点</span>
           </label>
-          
           <div class="space-y-3 mb-5">
             <input type="text" name="tag" value="${item.tag}" placeholder="网页标签名称 (如 niclai.vip)" class="w-full px-4 py-2.5 rounded-lg bg-white border border-gray-200 focus:ring-2 focus:ring-blue-500 outline-none transition text-sm shadow-sm" oninput="updateNodeTitle(this)" />
             <input type="text" name="userId" value="${item.userId}" placeholder="Cloudflare 账号 ID" class="w-full px-4 py-2.5 rounded-lg bg-white border border-gray-200 focus:ring-2 focus:ring-blue-500 outline-none transition text-sm font-mono shadow-sm" />
@@ -790,7 +876,6 @@ async function handleSettingPage(env) {
               </button>
             </div>
           </div>
-
           <div class="bg-white rounded-lg border border-gray-100 shadow-sm overflow-hidden">
             <div class="px-4 py-3 cursor-pointer flex justify-between items-center bg-gray-50 hover:bg-gray-100 transition alias-header" onclick="toggleAlias(this)">
               <h4 class="text-xs font-bold text-gray-600 flex items-center gap-1">🏷️ 项目别名配置</h4>
@@ -827,20 +912,17 @@ async function handleSettingPage(env) {
     </head>
     <body class="min-h-screen py-8 px-4 flex justify-center items-start">
       <div class="w-full max-w-4xl bg-white rounded-xl shadow-sm border border-gray-200 p-6 md:p-8">
-        
         <h1 class="text-xl md:text-2xl font-bold text-gray-800 tracking-wide mb-8 flex justify-center items-center gap-3">
           <svg class="w-7 h-7 text-indigo-800" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clip-rule="evenodd"></path></svg>
           账户与配置管理
         </h1>
 
-        <!-- 注入：数据备份与迁移模块 -->
         <div class="mb-8 p-5 bg-white rounded-xl shadow-sm border border-gray-200">
           <h2 class="text-base font-bold text-gray-700 mb-4 flex items-center gap-2">
             <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"></path></svg>
             数据备份与迁移
           </h2>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <!-- 备份/恢复 -->
             <div class="p-4 bg-gray-50 rounded-lg border border-gray-100 flex flex-col justify-between">
                <div class="text-sm text-gray-600 mb-3">将当前所有账号配置保存至云端(KV)，或从云端记录覆盖恢复。</div>
                <div class="flex flex-col gap-2">
@@ -853,7 +935,6 @@ async function handleSettingPage(env) {
                  </div>
                </div>
             </div>
-            <!-- 导入/导出 -->
             <div class="p-4 bg-gray-50 rounded-lg border border-gray-100 flex flex-col justify-between">
                <div class="text-sm text-gray-600 mb-3">导出配置文件到本地备份，或上传 JSON 配置文件以进行恢复。</div>
                <div class="flex flex-col gap-2">
@@ -866,18 +947,17 @@ async function handleSettingPage(env) {
             </div>
           </div>
         </div>
-        <!-- 结束：数据备份与迁移模块 -->
-        
+
         <form id="settings-form">
           <div id="node-list" class="space-y-3">
             ${cardsHtml}
           </div>
-          
+
           <button type="button" id="add-node-btn" class="w-full bg-[#f97316] hover:bg-[#ea580c] text-white font-bold py-3.5 rounded-lg shadow-sm transition-colors mt-4 flex justify-center items-center gap-1">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
             添加新账户
           </button>
-          
+
           <div class="flex justify-center items-center gap-4 mt-8 pt-6 border-t border-gray-100">
             <button type="submit" id="save-btn" class="px-5 py-2 bg-white border border-gray-200 rounded-md text-gray-600 text-sm hover:bg-gray-50 flex items-center gap-2 shadow-sm transition focus:outline-none">
               <span class="text-gray-400">📄</span> 保存并应用
@@ -904,7 +984,6 @@ async function handleSettingPage(env) {
               <svg class="w-4 h-4 transition-transform duration-200 chevron-icon cursor-pointer rotate-180" onclick="toggleNode(this.closest('.node-card').querySelector('.node-header'))" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
             </div>
           </div>
-          
           <div class="node-content p-5 bg-gray-50/50 border-t border-gray-100">
             <label class="flex items-center space-x-1.5 text-sm font-medium text-gray-600 mb-4 cursor-pointer select-none">
               <input type="checkbox" class="show-on-home-checkbox w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer" checked onchange="updateHiddenLabel(this)">
@@ -929,14 +1008,13 @@ async function handleSettingPage(env) {
       </template>
 
       <script>
-        // --- 备份与导入导出相关功能 ---
         async function loadBackups() {
           const select = document.getElementById('backup-list');
           try {
             const res = await fetch('/NicholasLai/setting?action=list_backups');
             const data = await res.json();
             if (data.success && data.backups.length > 0) {
-              select.innerHTML = '<option value="">-- 请选择要恢复的备份 --</option>' + 
+              select.innerHTML = '<option value="">-- 请选择要恢复的备份 --</option>' +
                 data.backups.map(b => '<option value="' + b + '">' + b.replace('backup_', '') + '</option>').join('');
             } else {
               select.innerHTML = '<option value="">暂无云端备份</option>';
@@ -947,44 +1025,44 @@ async function handleSettingPage(env) {
         }
 
         async function createBackup() {
-          if(!confirm('确定要将当前的配置信息备份到云端(KV)吗？')) return;
+          if (!confirm('确定要将当前的配置信息备份到云端(KV)吗？')) return;
           try {
             const res = await fetch('/NicholasLai/setting?action=backup', { method: 'POST' });
             if (res.ok) {
               alert('备份成功！');
-              loadBackups(); // 刷新列表
+              loadBackups();
             } else alert('备份失败，请检查网络或 KV 绑定');
-          } catch(e) { alert('请求异常'); }
+          } catch (e) { alert('请求异常'); }
         }
 
         async function restoreBackup() {
           const key = document.getElementById('backup-list').value;
-          if(!key) return alert('请先选择一个历史备份');
-          if(!confirm('【警告】从云端恢复将覆盖当前的全部配置数据！是否继续？')) return;
-          
+          if (!key) return alert('请先选择一个历史备份');
+          if (!confirm('【警告】从云端恢复将覆盖当前的全部配置数据！是否继续？')) return;
+
           try {
             const res = await fetch('/NicholasLai/setting?action=restore', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ key })
             });
-            if(res.ok) {
+            if (res.ok) {
               alert('恢复成功！页面将自动刷新。');
               location.reload();
             } else alert('恢复失败');
-          } catch(e) { alert('请求异常'); }
+          } catch (e) { alert('请求异常'); }
         }
 
         async function importFile(event) {
           const file = event.target.files[0];
-          if(!file) return;
-          if(!confirm('【警告】导入本地文件将覆盖当前的全部配置数据！是否继续？')) {
-            event.target.value = ''; // 清空选择
+          if (!file) return;
+          if (!confirm('【警告】导入本地文件将覆盖当前的全部配置数据！是否继续？')) {
+            event.target.value = '';
             return;
           }
-          
+
           const reader = new FileReader();
-          reader.onload = async function(e) {
+          reader.onload = async function (e) {
             try {
               const content = JSON.parse(e.target.result);
               const res = await fetch('/NicholasLai/setting?action=import', {
@@ -992,14 +1070,14 @@ async function handleSettingPage(env) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(content)
               });
-              
-              if(res.ok) {
+
+              if (res.ok) {
                 alert('导入成功！页面将自动刷新。');
                 location.reload();
               } else {
                 alert('导入失败，请检查文件内容是否正确。');
               }
-            } catch(err) {
+            } catch (err) {
               alert('文件解析失败，请确保上传的是有效的 JSON 配置文件。');
             }
             event.target.value = '';
@@ -1007,10 +1085,8 @@ async function handleSettingPage(env) {
           reader.readAsText(file);
         }
 
-        // 初始化加载备份列表
         loadBackups();
 
-        // --- 界面交互相关功能 ---
         function moveUp(btn) {
           const current = btn.closest('.node-card');
           const prev = current.previousElementSibling;
@@ -1032,7 +1108,7 @@ async function handleSettingPage(env) {
           const input = container.querySelector('input[name="apiKey"]');
           const iconClosed = btn.querySelector('.eye-closed');
           const iconOpen = btn.querySelector('.eye-open');
-          
+
           if (input.type === 'password') {
             input.type = 'text';
             iconClosed.classList.add('hidden');
@@ -1105,21 +1181,21 @@ async function handleSettingPage(env) {
 
           const cards = document.querySelectorAll('.node-card');
           const configArray = [];
-          
+
           cards.forEach(card => {
             const id = card.dataset.id;
             const tag = card.querySelector('[name="tag"]').value;
             const userId = card.querySelector('[name="userId"]').value;
             const apiKey = card.querySelector('[name="apiKey"]').value;
             const showOnHome = card.querySelector('.show-on-home-checkbox').checked;
-            
+
             const aliases = {};
             card.querySelectorAll('.alias-input').forEach(input => {
               const rawName = input.dataset.raw;
               const val = input.value.trim();
               if (val) aliases[rawName] = val;
             });
-            
+
             configArray.push({ id, tag, userId, apiKey, showOnHome, aliases });
           });
 
@@ -1129,9 +1205,9 @@ async function handleSettingPage(env) {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(configArray)
             });
-            if(res.ok) window.location.href = '/NicholasLai';
+            if (res.ok) window.location.href = '/NicholasLai';
             else alert('保存失败，请检查网络');
-          } catch(err) {
+          } catch (err) {
             alert('保存异常');
           }
           btn.disabled = false;
