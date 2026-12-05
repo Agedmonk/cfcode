@@ -10,29 +10,9 @@ export default {
       if (path.length > 1 && path.endsWith('/')) {
         path = path.slice(0, -1);
       }
-
+      
       const hostname = url.hostname;
       const segments = path.split('/').filter(Boolean);
-
-      // 0. 外部 Token 用量查询接口：/usage/token=cfut...
-      if (segments[0] === 'usage') {
-        let token = '';
-        if (segments[1] && segments[1].startsWith('token=')) {
-          token = decodeURIComponent(segments[1].slice('token='.length)).trim();
-        } else if (url.searchParams.get('token')) {
-          token = url.searchParams.get('token').trim();
-        }
-
-        if (!token) {
-          return jsonResponse({
-            code: 400,
-            status: 'error',
-            message: '缺少 token 参数，请使用 /usage/token=你的令牌'
-          }, 400);
-        }
-
-        return await handleTokenUsageApi(env, token);
-      }
 
       if (segments[0] !== 'NicholasLai') {
         return Response.redirect(getMainDomainUrl(hostname), 302);
@@ -49,7 +29,7 @@ export default {
           return await handleSettingPage(env);
         }
         if (route === 'api') return await handleGlobalApi(env);
-
+        
         const tag = decodeURIComponent(route);
         return await handleSpecificDisplayPage(env, tag, hostname);
       }
@@ -63,95 +43,10 @@ export default {
       return Response.redirect(getMainDomainUrl(hostname), 302);
 
     } catch (error) {
-      return new Response(`[系统错误]\n${error.message}`, {
-        status: 500,
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
-      });
+      return new Response(`[系统错误]\n${error.message}`, { status: 500, headers: { 'Content-Type': 'text/plain;charset=UTF-8' } });
     }
   }
 };
-
-// --- 新增：Token 用量查询辅助函数 ---
-
-function jsonResponse(payload, status = 200) {
-  return new Response(JSON.stringify(payload, null, 2), {
-    status,
-    headers: {
-      'Content-Type': 'application/json;charset=UTF-8',
-      'Access-Control-Allow-Origin': '*'
-    }
-  });
-}
-
-async function resolveAccountIdByToken(env, apiToken) {
-  // 1. 优先通过 Cloudflare Accounts API 获取账号 ID
-  try {
-    const res = await fetch('https://api.cloudflare.com/client/v4/accounts?page=1&per_page=10', {
-      headers: {
-        'Authorization': `Bearer ${apiToken}`,
-        'Content-Type': 'application/json'
-      }
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && Array.isArray(data.result) && data.result.length > 0) {
-        return data.result[0].id;
-      }
-    }
-  } catch (e) {
-    // 忽略网络异常，尝试本地配置兜底
-  }
-
-  // 2. 兜底：若 Token 无 Account Settings:Read 权限，尝试在已保存配置中匹配
-  try {
-    const configData = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
-    const matched = configData.find(item => item.apiKey && item.apiKey.trim() === apiToken && item.userId);
-    if (matched) {
-      return matched.userId.trim();
-    }
-  } catch (e) {
-    // 忽略解析异常
-  }
-
-  return null;
-}
-
-async function handleTokenUsageApi(env, apiToken) {
-  const accountId = await resolveAccountIdByToken(env, apiToken);
-  if (!accountId) {
-    return jsonResponse({
-      code: 401,
-      status: 'error',
-      message: '无法通过该 Token 解析 Account ID，请确认 Token 有效或具备 Account 读权限'
-    }, 401);
-  }
-
-  const usage = await fetchWorkerUsageCount(accountId, apiToken, {});
-  if (usage.totalCount === null) {
-    return jsonResponse({
-      code: 502,
-      status: 'error',
-      accountId,
-      worker: 0,
-      pages: 0,
-      workerCount: 0,
-      pagesCount: 0,
-      total: 0,
-      message: usage.debugInfo || '查询用量失败，请检查 Token 是否具备 Account Analytics: Read 权限'
-    }, 502);
-  }
-
-  return jsonResponse({
-    code: 200,
-    status: 'ok',
-    accountId,
-    worker: usage.workerCount,
-    pages: usage.pagesCount,
-    workerCount: usage.workerCount,
-    pagesCount: usage.pagesCount,
-    total: usage.totalCount
-  });
-}
 
 // --- 工具函数与底层逻辑 ---
 
@@ -225,14 +120,14 @@ async function fetchProjectMap(accountId, apiToken) {
 // 智能清洗长 ID 并适配别名
 function resolveProjectName(rawName, projectMap, aliasMap) {
   if (!rawName) return "未知项目";
-
+  
   if (aliasMap && aliasMap[rawName]) return aliasMap[rawName];
-
+  
   const nameStr = String(rawName);
 
   if (projectMap) {
     if (projectMap[nameStr]) return projectMap[nameStr];
-
+    
     const m = nameStr.match(/(\d{4,})/);
     if (m && projectMap[m[1]]) {
       let envLabel = nameStr.endsWith('-preview') ? " (预览)" : (nameStr.endsWith('-production') ? " (生产)" : "");
@@ -241,18 +136,18 @@ function resolveProjectName(rawName, projectMap, aliasMap) {
 
     if (nameStr.includes('--')) {
       const parts = nameStr.split('--');
-      let slugWithEnv = parts[parts.length - 1];
+      let slugWithEnv = parts[parts.length - 1]; 
       let cleanSlug = slugWithEnv;
       let envLabel = "";
-
+      
       if (cleanSlug.endsWith('-production')) {
-        cleanSlug = cleanSlug.replace('-production', '');
-        envLabel = " (生产)";
+          cleanSlug = cleanSlug.replace('-production', '');
+          envLabel = " (生产)";
       } else if (cleanSlug.endsWith('-preview')) {
-        cleanSlug = cleanSlug.replace('-preview', '');
-        envLabel = " (预览)";
+          cleanSlug = cleanSlug.replace('-preview', '');
+          envLabel = " (预览)";
       }
-
+      
       if (projectMap[cleanSlug]) return projectMap[cleanSlug] + envLabel;
     }
   }
@@ -318,7 +213,7 @@ async function fetchWorkerUsageCount(userId, apiKey, aliasMap = {}) {
 
   const acc = resTotals.data.viewer?.accounts?.[0];
   const sum = (a) => a?.reduce((t, i) => t + (i?.sum?.requests || 0), 0) || 0;
-
+  
   const workerCount = sum(acc?.workers);
   const pagesCount = sum(acc?.pages);
   const totalCount = workerCount + pagesCount;
@@ -327,9 +222,12 @@ async function fetchWorkerUsageCount(userId, apiKey, aliasMap = {}) {
   let pagesData = [];
   let debugErrors = [];
 
+  // 获取 Workers 明细 (智能降级机制)
   if (workerCount > 0) {
+    // 1. 尝试高级分析接口
     let resW = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: workersInvocationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { scriptName } sum { requests } } } } }`);
-
+    
+    // 2. 发现被拦截或未知字段，降级尝试标准版分析接口
     if (resW.errors) {
       resW = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: workersInvocationsGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { scriptName } sum { requests } } } } }`);
     }
@@ -341,9 +239,10 @@ async function fetchWorkerUsageCount(userId, apiKey, aliasMap = {}) {
     }
   }
 
+  // 获取 Pages 明细
   if (pagesCount > 0) {
     let resP = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { projectName } sum { requests } } } } }`);
-
+    
     if (resP.errors || !resP.data?.viewer?.accounts?.[0]?.details) {
       resP = await fetchGQL(`query { viewer { accounts(filter: {accountTag: "${userId}"}) { details: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: "${startOfTodayUtc}", datetime_leq: "${endTimeUtc}"}) { dimensions { scriptName } sum { requests } } } } }`);
     }
@@ -372,8 +271,8 @@ async function fetchWorkerUsageCount(userId, apiKey, aliasMap = {}) {
       const raw = d?.dimensions?.scriptName || '未知_Worker';
       if (raw.startsWith('pages-worker--')) {
         if (!processedPages.has(raw)) {
-          processedPages.add(raw);
-          pagesDetails.push({ rawName: raw, name: resolveProjectName(raw, projectMap, aliasMap), count: d?.sum?.requests || 0 });
+           processedPages.add(raw);
+           pagesDetails.push({ rawName: raw, name: resolveProjectName(raw, projectMap, aliasMap), count: d?.sum?.requests || 0 });
         }
       } else {
         workersDetails.push({ rawName: raw, name: resolveProjectName(raw, projectMap, aliasMap), count: d?.sum?.requests || 0 });
@@ -430,7 +329,7 @@ const frontEndScript = `
 // 生成展示卡片 UI
 function generateCardHtml(tag, usageData, quota = 100000) {
   const safeTag = tag || "未命名节点";
-
+  
   if (usageData.totalCount === null) {
     return `
       <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-center items-center text-center">
@@ -466,7 +365,7 @@ function generateCardHtml(tag, usageData, quota = 100000) {
   `).join('');
 
   let detailsHtml = '';
-
+  
   if (workersDetails.length > 0 || pagesDetails.length > 0) {
     detailsHtml = `
       <div class="mt-2 pt-4 border-t border-gray-100">
@@ -480,6 +379,7 @@ function generateCardHtml(tag, usageData, quota = 100000) {
       </div>
     `;
   } else if (totalCount > 0) {
+    // 优雅容错：有总量但查不到明细时，温柔提示而非粗暴报错
     detailsHtml = `
       <div class="mt-2 pt-4 border-t border-gray-100 text-center">
         <span class="text-xs text-orange-600 bg-orange-50 px-3 py-1.5 rounded-md border border-orange-100 inline-block w-full">
@@ -541,12 +441,12 @@ function generateCardHtml(tag, usageData, quota = 100000) {
 
 // 页面大盘基础布局
 function buildPageLayout(title, contentHtml, isSubPage = false) {
-  const backBtnHtml = isSubPage
-    ? `<div class="mb-6"><a href="/NicholasLai" class="inline-flex items-center text-blue-600 font-medium hover:text-blue-800 transition">← 返回监控面板</a></div>`
+  const backBtnHtml = isSubPage 
+    ? `<div class="mb-6"><a href="/NicholasLai" class="inline-flex items-center text-blue-600 font-medium hover:text-blue-800 transition">← 返回监控面板</a></div>` 
     : '';
-
-  const bottomActionHtml = !isSubPage
-    ? `<div class="flex justify-center mt-12 w-full"><a href="/NicholasLai/setting" class="w-full md:w-64 bg-gray-800 text-white text-center font-bold py-4 rounded-full shadow-lg hover:bg-gray-700 transition">⚙️ 账号与授权配置</a></div>`
+    
+  const bottomActionHtml = !isSubPage 
+    ? `<div class="flex justify-center mt-12 w-full"><a href="/NicholasLai/setting" class="w-full md:w-64 bg-gray-800 text-white text-center font-bold py-4 rounded-full shadow-lg hover:bg-gray-700 transition">⚙️ 账号与授权配置</a></div>` 
     : '';
 
   return `
@@ -589,7 +489,7 @@ function buildPageLayout(title, contentHtml, isSubPage = false) {
 async function handleGlobalApi(env) {
   const configData = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
   const quota = 100000;
-
+  
   const results = await Promise.all(configData.map(async (item) => {
     if (!item.tag) return null;
     const usage = await fetchWorkerUsageCount(item.userId, item.apiKey, item.aliases || {});
@@ -607,15 +507,15 @@ async function handleGlobalApi(env) {
   }));
 
   const cleanResults = results.filter(r => r !== null);
-  return new Response(JSON.stringify({ code: 200, data: cleanResults }), {
-    headers: { 'Content-Type': 'application/json;charset=UTF-8', 'Access-Control-Allow-Origin': '*' }
+  return new Response(JSON.stringify({ code: 200, data: cleanResults }), { 
+    headers: { 'Content-Type': 'application/json;charset=UTF-8', 'Access-Control-Allow-Origin': '*' } 
   });
 }
 
 async function handleSpecificApi(env, targetTag) {
   const configData = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
   const quota = 100000;
-
+  
   const item = configData.find(c => c.tag === targetTag);
   if (!item) {
     return new Response(JSON.stringify({ code: 404, message: 'Tag not found' }), { headers: { 'Content-Type': 'application/json;charset=UTF-8' }, status: 404 });
@@ -634,8 +534,8 @@ async function handleSpecificApi(env, targetTag) {
     status: usage.totalCount === null ? 'error' : 'ok'
   };
 
-  return new Response(JSON.stringify({ code: 200, data: data }), {
-    headers: { 'Content-Type': 'application/json;charset=UTF-8', 'Access-Control-Allow-Origin': '*' }
+  return new Response(JSON.stringify({ code: 200, data: data }), { 
+    headers: { 'Content-Type': 'application/json;charset=UTF-8', 'Access-Control-Allow-Origin': '*' } 
   });
 }
 
@@ -647,10 +547,10 @@ async function handleDisplayPage(env) {
     const usage = await fetchWorkerUsageCount(item.userId, item.apiKey, item.aliases || {});
     return generateCardHtml(item.tag, usage, 100000);
   });
-
+  
   const resolvedCards = await Promise.all(cardsHtmlPromise);
   const contentHtml = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">${resolvedCards.join('')}</div>`;
-
+  
   const html = buildPageLayout("Workers & Pages 流量概览", contentHtml, false);
   return new Response(html, { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
 }
@@ -658,14 +558,14 @@ async function handleDisplayPage(env) {
 async function handleSpecificDisplayPage(env, targetTag, hostname) {
   const configData = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
   const item = configData.find(c => c.tag === targetTag);
-
+  
   if (!item) {
     return Response.redirect(getMainDomainUrl(hostname), 302);
   }
 
   const usage = await fetchWorkerUsageCount(item.userId, item.apiKey, item.aliases || {});
   const cardHtml = generateCardHtml(item.tag, usage, 100000);
-
+  
   const html = `
     <!DOCTYPE html>
     <html lang="zh-CN">
@@ -695,7 +595,7 @@ async function handleSpecificDisplayPage(env, targetTag, hostname) {
     </body>
     </html>
   `;
-
+  
   return new Response(html, { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
 }
 
@@ -704,9 +604,10 @@ async function handleSettingPage(env) {
   let data = JSON.parse(await env.KV_DATA.get('WORKER_CONFIG') || '[]');
   while (data.length < 6) data.push({ tag: '', userId: '', apiKey: '', aliases: {} });
 
+  // 扫描以获取真实的流量 ID
   const usagePromises = data.map(item => {
     if (item.userId && item.apiKey) {
-      return fetchWorkerUsageCount(item.userId, item.apiKey, {});
+      return fetchWorkerUsageCount(item.userId, item.apiKey, {}); // 传入空别名强制获取原始名
     }
     return Promise.resolve(null);
   });
@@ -715,30 +616,32 @@ async function handleSettingPage(env) {
   const cardsHtml = data.map((item, i) => {
     const u = usages[i];
     const existingAliases = item.aliases || {};
-
+    
     const rawNames = new Set(Object.keys(existingAliases));
     const countMap = {};
 
     if (u) {
       u.workersDetails.forEach(d => {
-        rawNames.add(d.rawName);
-        countMap[d.rawName] = d.count;
+          rawNames.add(d.rawName);
+          countMap[d.rawName] = d.count;
       });
       u.pagesDetails.forEach(d => {
-        rawNames.add(d.rawName);
-        countMap[d.rawName] = d.count;
+          rawNames.add(d.rawName);
+          countMap[d.rawName] = d.count;
       });
     }
 
     let aliasRowsHtml = Array.from(rawNames).map(rawName => {
       const safeRaw = encodeURIComponent(rawName);
       const currentAlias = existingAliases[rawName] || '';
-
+      
+      // 提取该 ID 今天产生的请求量，辅助用户对照辨认
       const reqCount = countMap[rawName];
-      const reqBadge = reqCount !== undefined
-        ? `<span class="bg-blue-50 text-blue-600 text-[10px] px-1.5 py-0.5 rounded border border-blue-100 font-mono tracking-tight whitespace-nowrap" title="今日请求量">${reqCount.toLocaleString()} 次</span>`
+      const reqBadge = reqCount !== undefined 
+        ? `<span class="bg-blue-50 text-blue-600 text-[10px] px-1.5 py-0.5 rounded border border-blue-100 font-mono tracking-tight whitespace-nowrap" title="今日请求量">${reqCount.toLocaleString()} 次</span>` 
         : `<span class="bg-gray-50 text-gray-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-200 font-mono tracking-tight whitespace-nowrap" title="今日暂无流量">无流量</span>`;
 
+      // 上下两行堆叠设计：彻底解决原始名被截断的问题
       return `
         <div class="flex flex-col bg-white p-3 rounded-lg border border-gray-200 hover:border-blue-300 transition shadow-sm mb-3">
           <div class="flex justify-between items-start mb-2 gap-2">
@@ -762,7 +665,7 @@ async function handleSettingPage(env) {
     return `
       <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mb-6 w-full">
         <h3 class="text-md font-bold text-gray-800 mb-4 border-b pb-2">📍 节点配置卡片 ${i + 1}</h3>
-
+        
         <div class="space-y-4 mb-6">
           <input type="text" name="tag_${i}" value="${item.tag}" placeholder="网页标签名称 (如 niclai.vip)" class="w-full px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition" />
           <input type="text" name="userId_${i}" value="${item.userId}" placeholder="Cloudflare 账号 ID" class="w-full px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition" />
@@ -800,9 +703,9 @@ async function handleSettingPage(env) {
           <h1 class="text-xl md:text-2xl font-bold text-gray-800 tracking-tight">授权与别名配置</h1>
           <a href="/NicholasLai" class="text-blue-600 font-medium hover:text-blue-800 transition">← 返回概览面板</a>
         </div>
-
+        
         ${cardsHtml}
-
+        
         <button type="submit" class="w-full bg-blue-600 text-white font-bold py-4 rounded-xl shadow-md hover:bg-blue-700 hover:shadow-lg transition-all mt-4 sticky bottom-6 z-10">
           💾 保存所有配置与别名
         </button>
@@ -816,11 +719,11 @@ async function handleSettingPage(env) {
 async function handleSaveSettings(request, env) {
   const formData = await request.formData();
   const newData = [];
-
+  
   for (let i = 0; i < 6; i++) {
     const aliases = {};
     const prefix = `alias_${i}_`;
-
+    
     for (const [key, value] of formData.entries()) {
       if (key.startsWith(prefix)) {
         const rawName = decodeURIComponent(key.substring(prefix.length));
@@ -838,7 +741,7 @@ async function handleSaveSettings(request, env) {
       aliases: aliases
     });
   }
-
+  
   await env.KV_DATA.put('WORKER_CONFIG', JSON.stringify(newData));
   return Response.redirect(new URL(request.url).origin + '/NicholasLai', 302);
 }
