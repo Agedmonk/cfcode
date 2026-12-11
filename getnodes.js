@@ -208,6 +208,49 @@ function resolveRouteMatch(config, routeKey, rootDomain) {
   return null;
 }
 
+// 透传上游订阅相关响应头，并在缺失 Content-Disposition 时提供节点名称兜底
+function buildSubscriptionHeaders(upstreamHeaders, matchedItem, shouldPassthrough) {
+  const headers = new Headers();
+  const forwardHeaderNames = [
+    'content-disposition',
+    'profile-title',
+    'profile-update-interval',
+    'subscription-userinfo',
+    'content-type'
+  ];
+
+  forwardHeaderNames.forEach((name) => {
+    const val = upstreamHeaders && upstreamHeaders.get(name);
+    if (val) {
+      headers.set(name, val);
+    }
+  });
+
+  if (!headers.get('content-type')) {
+    headers.set('Content-Type', 'text/plain; charset=utf-8');
+  }
+
+  const rawTitle = (matchedItem && matchedItem.name ? matchedItem.name : '').trim();
+  if (rawTitle) {
+    const asciiFallback = rawTitle.replace(/[^\x20-\x7E]/g, '_') || 'subscription';
+    const utf8Encoded = encodeURIComponent(rawTitle);
+    if (!headers.get('content-disposition')) {
+      headers.set(
+        'Content-Disposition',
+        `attachment; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`
+      );
+    }
+    if (!headers.get('profile-title')) {
+      headers.set('Profile-Title', `base64:${encodeBase64Utf8(rawTitle)}`);
+    }
+  }
+
+  headers.set('Access-Control-Allow-Origin', '*');
+  headers.set('Cache-Control', 'no-store');
+  headers.set('X-Passthrough', shouldPassthrough ? '1' : '0');
+  return headers;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -303,11 +346,13 @@ export default {
       }
 
       let matchedGroup = null;
+      let matchedItem = null;
       if (nodePath) {
         for (const g of config.groups || []) {
           const hit = (g.items || []).find(i => getFullRoutePath(g, i) === nodePath && i.target === targetUrl);
           if (hit) {
             matchedGroup = g;
+            matchedItem = hit;
             break;
           }
         }
@@ -317,6 +362,7 @@ export default {
           const hit = (g.items || []).find(i => i.target === targetUrl);
           if (hit) {
             matchedGroup = g;
+            matchedItem = hit;
             break;
           }
         }
@@ -328,14 +374,10 @@ export default {
         const r = await fetch(targetUrl);
         const rawText = await r.text();
         const bodyText = applyPassthroughRule(rawText, shouldPassthrough);
+        const headers = buildSubscriptionHeaders(r.headers, matchedItem, shouldPassthrough);
         return new Response(bodyText, {
           status: r.status,
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "no-store",
-            "X-Passthrough": shouldPassthrough ? "1" : "0"
-          }
+          headers
         });
       } catch (e) {
         return new Response("Proxy error", { status: 502 });
@@ -369,15 +411,11 @@ export default {
         const upstreamRes = await fetch(targetUrl);
         const rawText = await upstreamRes.text();
         const bodyText = applyPassthroughRule(rawText, shouldPassthrough);
+        const headers = buildSubscriptionHeaders(upstreamRes.headers, matchedItem, shouldPassthrough);
 
         return new Response(bodyText, {
           status: upstreamRes.status,
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "no-store",
-            "X-Passthrough": shouldPassthrough ? "1" : "0"
-          }
+          headers
         });
       } catch (e) {
         return new Response(`Upstream fetch failed: ${e.message}`, {
@@ -403,7 +441,7 @@ function getLoginPage(errorMsg = "") {
     <div class="card">
       <div class="logo-area">
         <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统 20261211.1710</h2>
+        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统 20261211.2318</h2>
       </div>
       ${errorMsg ? `<div class="error-msg">${errorMsg}</div>` : ''}
       <form method="POST" action="/login">
