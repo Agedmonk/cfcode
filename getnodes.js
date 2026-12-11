@@ -214,17 +214,32 @@ export default {
 
     if (path === "/proxy") {
       const targetUrl = url.searchParams.get("url");
+      const nodePath = url.searchParams.get("path");
       if (!targetUrl || !Object.values(flatMappings).includes(targetUrl)) {
         return new Response("Forbidden", { status: 403 });
       }
 
-      // 查找该 targetUrl 所属分组的 passthrough 配置（默认 true）
       let shouldPassthrough = true;
-      for (const g of config.groups || []) {
-        const hit = (g.items || []).find(i => i.target === targetUrl);
-        if (hit) {
-          shouldPassthrough = g.passthrough !== false;
-          break;
+      let matched = false;
+
+      if (nodePath) {
+        for (const g of config.groups || []) {
+          const hit = (g.items || []).find(i => i.path === nodePath && i.target === targetUrl);
+          if (hit) {
+            shouldPassthrough = g.passthrough !== false;
+            matched = true;
+            break;
+          }
+        }
+      }
+
+      if (!matched) {
+        for (const g of config.groups || []) {
+          const hit = (g.items || []).find(i => i.target === targetUrl);
+          if (hit) {
+            shouldPassthrough = g.passthrough !== false;
+            break;
+          }
         }
       }
 
@@ -237,7 +252,8 @@ export default {
           headers: {
             "Content-Type": "text/plain; charset=utf-8",
             "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "no-store"
+            "Cache-Control": "no-store",
+            "X-Passthrough": shouldPassthrough ? "1" : "0"
           }
         });
       } catch (e) {
@@ -411,7 +427,9 @@ function getDisplayPage(config, domain) {
 
       if (!realUrl) return;
       try {
-        const r = await fetch(window.location.origin + '/proxy?url=' + encodeURIComponent(realUrl));
+        const r = await fetch(
+          window.location.origin + '/proxy?path=' + encodeURIComponent(path) + '&url=' + encodeURIComponent(realUrl)
+        );
         if (!r.ok) { o.textContent = "请求失败，状态码: " + r.status; return; }
         o.textContent = await r.text();
       } catch(e) { o.textContent = "拉取失败，请检查网络或配置"; }
