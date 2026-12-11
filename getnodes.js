@@ -214,11 +214,35 @@ export default {
 
     if (path === "/proxy") {
       const targetUrl = url.searchParams.get("url");
-      if (!targetUrl || !Object.values(flatMappings).includes(targetUrl)) return new Response("Forbidden", { status: 403 });
+      if (!targetUrl || !Object.values(flatMappings).includes(targetUrl)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+
+      // 查找该 targetUrl 所属分组的 passthrough 配置（默认 true）
+      let shouldPassthrough = true;
+      for (const g of config.groups || []) {
+        const hit = (g.items || []).find(i => i.target === targetUrl);
+        if (hit) {
+          shouldPassthrough = g.passthrough !== false;
+          break;
+        }
+      }
+
       try {
         const r = await fetch(targetUrl);
-        return new Response(await r.text(), { headers: { "Content-Type": "text/plain; charset=utf-8", "Access-Control-Allow-Origin": "*" } });
-      } catch (e) { return new Response("Proxy error", { status: 502 }); }
+        const rawText = await r.text();
+        const bodyText = shouldPassthrough ? rawText : toBase64Utf8(rawText);
+        return new Response(bodyText, {
+          status: r.status,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "no-store"
+          }
+        });
+      } catch (e) {
+        return new Response("Proxy error", { status: 502 });
+      }
     }
 
     let routeKey = path.replace(/^\/+|\/+$/g, '');
