@@ -10,7 +10,7 @@ const CONFIG_KEY = 'ROUTE_CONFIG';
 const DEFAULT_CONFIG = {
   groups: [
     {
-      id: "g1", name: "日常连接", color: 29, show: true,
+      id: "g1", name: "日常连接", color: 29, redirect: false, passthrough: true, show: true,
       items: [
         { name: "电信网络", path: "niclai/chinatelecom", target: "https://chinatelecom.qingyuan.city/sub?token=fefd7730454a1d1bf4a89b3202de3c3d", show: true, enabled: true },
         { name: "移动网络", path: "niclai/cmcc", target: "https://cmcc.qingyuan.city/sub?token=df16f2c1fc47b0a4543b6c78cfe73224", show: true, enabled: true },
@@ -21,7 +21,7 @@ const DEFAULT_CONFIG = {
       ]
     },
     {
-      id: "g2", name: "隧道连接", color: 13, show: true,
+      id: "g2", name: "隧道连接", color: 13, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "edge/niclai.vip", target: "https://edge.niclai.vip/sub?token=102b3972db4ebfa502ec57efdb326578", show: true, enabled: true },
         { name: "肇庆机房", path: "edge/zhaoqing.city", target: "https://edge.zhaoqing.city/sub?token=b1b55f4fcde165fc88d36126e72ef6f7", show: true, enabled: true },
@@ -32,7 +32,7 @@ const DEFAULT_CONFIG = {
       ]
     },
     {
-      id: "g3", name: "影子连接", color: 14, show: true,
+      id: "g3", name: "影子连接", color: 14, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "ss/niclai.vip", target: "https://ss.niclai.vip/sub/226279dd-28b2-4b61-96be-a2a0b1afd522", show: true, enabled: true },
         { name: "肇庆机房", path: "ss/zhaoqing.city", target: "https://ss.zhaoqing.city/sub/226279dd-28b2-4b61-96be-a2a0b1afd522", show: true, enabled: true },
@@ -43,7 +43,7 @@ const DEFAULT_CONFIG = {
       ]
     },
     {
-      id: "g4", name: "自由中国", color: 30, show: true,
+      id: "g4", name: "自由中国", color: 30, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "freechina/niclai.vip", target: "https://freechina.niclai.vip/226279dd-28b2-4b61-96be-a2a0b1afd522/sub", show: true, enabled: true },
         { name: "肇庆机房", path: "freechina/zhaoqing.city", target: "https://freechina.zhaoqing.city/226279dd-28b2-4b61-96be-a2a0b1afd522/sub", show: true, enabled: true },
@@ -54,7 +54,7 @@ const DEFAULT_CONFIG = {
       ]
     },
     {
-      id: "g5", name: "实时连接", color: 20, show: true,
+      id: "g5", name: "实时连接", color: 20, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "bpb/niclai.vip", target: "https://yun.niclai.vip/sub/raw/226279dd-28b2-4b61-96be-a2a0b1afd522?app=xray#%F0%9F%92%A6%20BPB%20Raw", show: true, enabled: true },
         { name: "肇庆机房", path: "bpb/zhaoqing.city", target: "https://yun.zhaoqing.city/sub/raw/226279dd-28b2-4b61-96be-a2a0b1afd522?app=xray#%F0%9F%92%A6%20BPB%20Raw", show: true, enabled: true },
@@ -106,6 +106,27 @@ const GLOBAL_STYLE = `
   ${generateColors()}
 `;
 
+function normalizeConfig(rawConfig) {
+  const cfg = rawConfig && Array.isArray(rawConfig.groups) ? rawConfig : DEFAULT_CONFIG;
+  cfg.groups.forEach(g => {
+    if (typeof g.redirect !== 'boolean') g.redirect = false;
+    if (typeof g.passthrough !== 'boolean') g.passthrough = true;
+    if (typeof g.show !== 'boolean') g.show = true;
+    if (!Array.isArray(g.items)) g.items = [];
+  });
+  return cfg;
+}
+
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -139,7 +160,7 @@ export default {
     }
 
     let configStr = await env.KV.get(CONFIG_KEY);
-    let config = configStr ? JSON.parse(configStr) : DEFAULT_CONFIG;
+    let config = normalizeConfig(configStr ? JSON.parse(configStr) : DEFAULT_CONFIG);
     if (!configStr) await env.KV.put(CONFIG_KEY, JSON.stringify(DEFAULT_CONFIG));
 
     const flatMappings = {};
@@ -154,7 +175,8 @@ export default {
     if (path === "/api/config") {
       if (request.method === "GET") return new Response(JSON.stringify(config), { headers: { "Content-Type": "application/json" } });
       if (request.method === "POST") {
-        await env.KV.put(CONFIG_KEY, JSON.stringify(await request.json()));
+        const nextConfig = normalizeConfig(await request.json());
+        await env.KV.put(CONFIG_KEY, JSON.stringify(nextConfig));
         return new Response(JSON.stringify({ success: true }));
       }
     }
@@ -174,14 +196,19 @@ export default {
     }
     if (path === "/api/restore" && request.method === "POST") {
       const raw = await env.KV.get((await request.json()).key);
-      if (raw) { await env.KV.put(CONFIG_KEY, raw); return new Response(JSON.stringify({ success: true })); }
+      if (raw) {
+        const restored = normalizeConfig(JSON.parse(raw));
+        await env.KV.put(CONFIG_KEY, JSON.stringify(restored));
+        return new Response(JSON.stringify({ success: true }));
+      }
       return new Response(JSON.stringify({ success: false }), { status: 404 });
     }
     if (path === "/api/export") {
       return new Response(JSON.stringify(config, null, 2), { headers: { "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="nodes_config.json"' } });
     }
     if (path === "/api/import" && request.method === "POST") {
-      await env.KV.put(CONFIG_KEY, JSON.stringify(await request.json()));
+      const imported = normalizeConfig(await request.json());
+      await env.KV.put(CONFIG_KEY, JSON.stringify(imported));
       return new Response(JSON.stringify({ success: true }));
     }
 
@@ -197,38 +224,40 @@ export default {
     let routeKey = path.replace(/^\/+|\/+$/g, '');
     const hostParts = url.hostname.split('.');
     const rootDomain = hostParts.length > 2 ? hostParts.slice(-2).join('.') : url.hostname;
-
-    if (['niclai', 'edge', 'station', 'ss', 'freechina', 'bpb'].includes(routeKey)) {
-      routeKey = `${routeKey}/${rootDomain}`;
-    }
+    
+    if (['niclai', 'edge', 'station', 'ss', 'freechina', 'bpb'].includes(routeKey)) routeKey = `${routeKey}/${rootDomain}`;
 
     if (routeKey in flatMappings) {
-      // 查找节点配置，检查是否启用（未配置 enabled 字段时默认视为启用）
+      let matchedGroup = null;
       let matchedItem = null;
+
       for (const g of config.groups || []) {
         const found = (g.items || []).find(i => i.path === routeKey);
         if (found) {
+          matchedGroup = g;
           matchedItem = found;
           break;
         }
       }
+
       if (matchedItem && matchedItem.enabled === false) {
-        return new Response("Node is disabled", {
-          status: 403,
-          headers: { "Content-Type": "text/plain; charset=utf-8" }
-        });
+        return new Response("Node is disabled", { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8" } });
       }
 
       const targetUrl = flatMappings[routeKey];
+      const shouldRedirect = Boolean(matchedGroup && matchedGroup.redirect);
+      const shouldPassthrough = matchedGroup ? (matchedGroup.passthrough !== false) : true;
+
+      if (shouldRedirect) {
+        return Response.redirect(targetUrl, 302);
+      }
+
       try {
-        const upstreamRes = await fetch(targetUrl, {
-          headers: {
-            // 如需透传客户端 UA，可取消下面这行注释：
-            "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0"
-          }
-        });
-        const text = await upstreamRes.text();
-        return new Response(text, {
+        const upstreamRes = await fetch(targetUrl);
+        const rawText = await upstreamRes.text();
+        const bodyText = shouldPassthrough ? rawText : toBase64Utf8(rawText);
+
+        return new Response(bodyText, {
           status: upstreamRes.status,
           headers: {
             "Content-Type": "text/plain; charset=utf-8",
@@ -236,8 +265,8 @@ export default {
             "Cache-Control": "no-store"
           }
         });
-      } catch (err) {
-        return new Response(`Upstream fetch failed: ${err.message}`, {
+      } catch (e) {
+        return new Response(`Upstream fetch failed: ${e.message}`, {
           status: 502,
           headers: { "Content-Type": "text/plain; charset=utf-8" }
         });
@@ -503,8 +532,8 @@ function getAdminPage() {
     .group-card { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 20px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.02); }
     .g-header { background: #fafbfc; padding: 15px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; transition: background 0.2s; }
     .g-header:hover { background: #f1f2f6; }
-    .g-header-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 250px; }
-    .g-header-right { display: flex; align-items: center; gap: 10px; }
+    .g-header-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 220px; }
+    .g-header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .g-header input[type="text"] { border: 1px solid #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 14px; flex: 1; max-width: 180px; }
     
     .g-body { display: none; padding-bottom: 10px; }
@@ -524,7 +553,6 @@ function getAdminPage() {
     .color-swatch { width: 30px; height: 30px; border-radius: 6px; cursor: pointer; border: 1px solid rgba(0,0,0,0.05); transition: 0.2s; }
     .color-swatch:hover { transform: scale(1.1); box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
     
-    /* 横向跨越：让复选框与按钮区域在手机端横跨整行，使用 auto-fit 保证灵活性 */
     .item-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding: 12px 15px; border-bottom: 1px solid #f1f2f6; align-items: center; }
     .item-row input[type="text"] { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
     .item-row .target-input { grid-column: 1 / -1; }
@@ -536,7 +564,6 @@ function getAdminPage() {
         .item-row .item-actions { grid-column: auto; }
     }
     
-    /* 强制在任何情况下都不换行，并且允许横向滑动 */
     .item-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding-left: 5px; flex-wrap: nowrap; white-space: nowrap; overflow-x: auto; }
     
     .add-btn { width: calc(100% - 30px); margin: 5px 15px 15px; background: #f8fafc; border: 2px dashed #cbd5e1; padding: 12px; color: #64748b; font-size: 14px; border-radius: 10px; }
@@ -606,7 +633,10 @@ function getAdminPage() {
       const res = await fetch('/api/config');
       configData = await res.json();
       configData.groups.forEach(g => {
-         g._expanded = false; 
+         g._expanded = false;
+         if (typeof g.redirect !== 'boolean') g.redirect = false;
+         if (typeof g.passthrough !== 'boolean') g.passthrough = true;
+         if (typeof g.show !== 'boolean') g.show = true;
       });
       render();
     }
@@ -637,7 +667,13 @@ function getAdminPage() {
             </div>
             <input type="text" value="\${g.name}" onchange="updateG(\${gIdx}, 'name', this.value)" placeholder="分组名">
           </div>
-          <div class="g-header-right">
+          <div class="g-header-right" onclick="event.stopPropagation()">
+            <label style="font-size:14px; cursor:pointer; display:flex; align-items:center; gap:5px; margin-right:5px;">
+              <input type="checkbox" style="transform:scale(1.2);" \${g.redirect?'checked':''} onchange="updateG(\${gIdx}, 'redirect', this.checked)"> 跳转
+            </label>
+            <label style="font-size:14px; cursor:pointer; display:flex; align-items:center; gap:5px; margin-right:5px;">
+              <input type="checkbox" style="transform:scale(1.2);" \${g.passthrough!==false?'checked':''} onchange="updateG(\${gIdx}, 'passthrough', this.checked)"> 透传
+            </label>
             <label style="font-size:14px; cursor:pointer; display:flex; align-items:center; gap:5px; margin-right:5px;">
               <input type="checkbox" style="transform:scale(1.2);" \${g.show?'checked':''} onchange="updateG(\${gIdx}, 'show', this.checked)"> 显示
             </label>
@@ -690,7 +726,7 @@ function getAdminPage() {
     const moveI = (g, i, d) => { swap(configData.groups[g].items, i, i+d); render(); };
     const delG = (g, e) => { if(e) e.stopPropagation(); if(confirm('确认删除整组节点吗？')) { configData.groups.splice(g, 1); render(); } };
     const delI = (g, i) => { configData.groups[g].items.splice(i, 1); render(); };
-    const addG = () => { configData.groups.push({ id:'g'+Date.now(), name:'新节点组', color: 1, show:true, _expanded:true, items:[] }); render(); };
+    const addG = () => { configData.groups.push({ id:'g'+Date.now(), name:'新节点组', color: 1, redirect:false, passthrough:true, show:true, _expanded:true, items:[] }); render(); };
     const addI = (g) => { configData.groups[g].items.push({ name:'', path:'', target:'', show:true, enabled:true }); render(); };
     
     const togglePicker = (g, e) => {
