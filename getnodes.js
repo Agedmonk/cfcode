@@ -329,7 +329,7 @@ function getLoginPage(errorMsg = "") {
     <div class="card">
       <div class="logo-area">
         <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统</h2>
+        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统 20261211.1633</h2>
       </div>
       ${errorMsg ? `<div class="error-msg">${errorMsg}</div>` : ''}
       <form method="POST" action="/login">
