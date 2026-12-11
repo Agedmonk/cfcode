@@ -197,9 +197,53 @@ export default {
     let routeKey = path.replace(/^\/+|\/+$/g, '');
     const hostParts = url.hostname.split('.');
     const rootDomain = hostParts.length > 2 ? hostParts.slice(-2).join('.') : url.hostname;
-    
-    if (['niclai', 'edge', 'station', 'ss', 'freechina', 'bpb'].includes(routeKey)) routeKey = `${routeKey}/${rootDomain}`;
-    if (routeKey in flatMappings) return Response.redirect(flatMappings[routeKey], 302);
+
+    if (['niclai', 'edge', 'station', 'ss', 'freechina', 'bpb'].includes(routeKey)) {
+      routeKey = `${routeKey}/${rootDomain}`;
+    }
+
+    if (routeKey in flatMappings) {
+      // 查找节点配置，检查是否启用（未配置 enabled 字段时默认视为启用）
+      let matchedItem = null;
+      for (const g of config.groups || []) {
+        const found = (g.items || []).find(i => i.path === routeKey);
+        if (found) {
+          matchedItem = found;
+          break;
+        }
+      }
+      if (matchedItem && matchedItem.enabled === false) {
+        return new Response("Node is disabled", {
+          status: 403,
+          headers: { "Content-Type": "text/plain; charset=utf-8" }
+        });
+      }
+
+      const targetUrl = flatMappings[routeKey];
+      try {
+        const upstreamRes = await fetch(targetUrl, {
+          headers: {
+            // 如需透传客户端 UA，可取消下面这行注释：
+            // "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0"
+          }
+        });
+        const text = await upstreamRes.text();
+        return new Response(text, {
+          status: upstreamRes.status,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "no-store"
+          }
+        });
+      } catch (err) {
+        return new Response(`Upstream fetch failed: ${err.message}`, {
+          status: 502,
+          headers: { "Content-Type": "text/plain; charset=utf-8" }
+        });
+      }
+    }
+
     return Response.redirect(`https://www.${rootDomain}`, 302);
   }
 };
