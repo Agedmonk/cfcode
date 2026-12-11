@@ -224,7 +224,7 @@ export default {
         const upstreamRes = await fetch(targetUrl, {
           headers: {
             // 如需透传客户端 UA，可取消下面这行注释：
-            // "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0"
+            "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0"
           }
         });
         const text = await upstreamRes.text();
