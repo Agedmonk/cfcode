@@ -10,18 +10,19 @@ const CONFIG_KEY = 'ROUTE_CONFIG';
 const DEFAULT_CONFIG = {
   groups: [
     {
-      id: "g1", name: "日常连接", color: 29, redirect: false, passthrough: true, show: true,
+      id: "g1", name: "日常连接", prefix: "niclai", color: 29, redirect: false, passthrough: true, show: true,
       items: [
         { name: "电信网络", path: "niclai/chinatelecom", target: "https://chinatelecom.qingyuan.city/sub?token=fefd7730454a1d1bf4a89b3202de3c3d", show: true, enabled: true },
         { name: "移动网络", path: "niclai/cmcc", target: "https://cmcc.qingyuan.city/sub?token=df16f2c1fc47b0a4543b6c78cfe73224", show: true, enabled: true },
         { name: "工作网络", path: "niclai/huahailink", target: "https://huahailink.qingyuan.city/sub?token=5507dfd45861611c21c7a0a75d7eb6ec", show: true, enabled: true },
         { name: "家庭网络", path: "niclai/home", target: "https://home.qingyuan.city/sub?token=358d8b97e89b6219a60e384d31ccae9f", show: true, enabled: true },
-        { name: "边缘网络", path: "edge/maoming.city", target: "https://edge.maoming.city/sub?token=8ce078439673804c0da42bb56b6a03e3", show: true, enabled: true },
-        { name: "应急网络", path: "ss/zhaoqing.icu", target: "https://ss.zhaoqing.icu/sub/226279dd-28b2-4b61-96be-a2a0b1afd522", show: true, enabled: true }
+        { name: "香港机房", path: "niclai/hk", target: "https://edthk.qingyuan.city/sub?token=070e26e22e7d6707a52e62d806b55c41", show: true, enabled: true },
+        { name: "日本机房", path: "niclai/jp", target: "https://edtjp.qingyuan.city/sub?token=28a7ae92fdb5244e28e1fe0dec93c43a", show: true, enabled: true },
+        { name: "狮城机房", path: "niclai/sg", target: "https://edtsg.qingyuan.city/sub?token=be54749e446a68e7e2898ad8a4aa7fb7", show: true, enabled: true }
       ]
     },
     {
-      id: "g2", name: "隧道连接", color: 13, redirect: false, passthrough: true, show: true,
+      id: "g2", name: "隧道连接", prefix: "edge", color: 13, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "edge/niclai.vip", target: "https://edge.niclai.vip/sub?token=102b3972db4ebfa502ec57efdb326578", show: true, enabled: true },
         { name: "肇庆机房", path: "edge/zhaoqing.city", target: "https://edge.zhaoqing.city/sub?token=b1b55f4fcde165fc88d36126e72ef6f7", show: true, enabled: true },
@@ -32,7 +33,7 @@ const DEFAULT_CONFIG = {
       ]
     },
     {
-      id: "g3", name: "影子连接", color: 14, redirect: false, passthrough: true, show: true,
+      id: "g3", name: "影子连接", prefix: "ss", color: 14, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "ss/niclai.vip", target: "https://ss.niclai.vip/sub/226279dd-28b2-4b61-96be-a2a0b1afd522", show: true, enabled: true },
         { name: "肇庆机房", path: "ss/zhaoqing.city", target: "https://ss.zhaoqing.city/sub/226279dd-28b2-4b61-96be-a2a0b1afd522", show: true, enabled: true },
@@ -43,7 +44,7 @@ const DEFAULT_CONFIG = {
       ]
     },
     {
-      id: "g4", name: "自由中国", color: 30, redirect: false, passthrough: true, show: true,
+      id: "g4", name: "自由中国", prefix: "freechina", color: 30, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "freechina/niclai.vip", target: "https://freechina.niclai.vip/226279dd-28b2-4b61-96be-a2a0b1afd522/sub", show: true, enabled: true },
         { name: "肇庆机房", path: "freechina/zhaoqing.city", target: "https://freechina.zhaoqing.city/226279dd-28b2-4b61-96be-a2a0b1afd522/sub", show: true, enabled: true },
@@ -54,7 +55,7 @@ const DEFAULT_CONFIG = {
       ]
     },
     {
-      id: "g5", name: "实时连接", color: 20, redirect: false, passthrough: true, show: true,
+      id: "g5", name: "实时连接", prefix: "bpb", color: 20, redirect: false, passthrough: true, show: true,
       items: [
         { name: "个人机房", path: "bpb/niclai.vip", target: "https://yun.niclai.vip/sub/raw/226279dd-28b2-4b61-96be-a2a0b1afd522?app=xray#%F0%9F%92%A6%20BPB%20Raw", show: true, enabled: true },
         { name: "肇庆机房", path: "bpb/zhaoqing.city", target: "https://yun.zhaoqing.city/sub/raw/226279dd-28b2-4b61-96be-a2a0b1afd522?app=xray#%F0%9F%92%A6%20BPB%20Raw", show: true, enabled: true },
@@ -106,9 +107,31 @@ const GLOBAL_STYLE = `
   ${generateColors()}
 `;
 
+function deriveGroupPrefix(group) {
+  if (group && typeof group.prefix === 'string' && group.prefix.trim()) {
+    return group.prefix.trim().replace(/^\/+|\/+$/g, '');
+  }
+  const name = (group && group.name) || '';
+  if (name.includes('日常')) return 'niclai';
+  if (name.includes('隧道')) return 'edge';
+  if (name.includes('影子')) return 'ss';
+  if (name.includes('自由中国')) return 'freechina';
+  if (name.includes('实时')) return 'bpb';
+  return ((group && group.id) || 'group').replace(/^g_?/, '');
+}
+
+function getFullRoutePath(group, item) {
+  const prefix = deriveGroupPrefix(group);
+  const rawPath = ((item && item.path) || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!rawPath) return prefix;
+  if (rawPath === prefix || rawPath.startsWith(prefix + '/')) return rawPath;
+  return `${prefix}/${rawPath}`;
+}
+
 function normalizeConfig(rawConfig) {
   const cfg = rawConfig && Array.isArray(rawConfig.groups) ? rawConfig : DEFAULT_CONFIG;
   cfg.groups.forEach(g => {
+    g.prefix = deriveGroupPrefix(g);
     if (typeof g.redirect !== 'boolean') g.redirect = false;
     if (typeof g.passthrough !== 'boolean') g.passthrough = true;
     if (typeof g.show !== 'boolean') g.show = true;
@@ -117,7 +140,7 @@ function normalizeConfig(rawConfig) {
   return cfg;
 }
 
-function toBase64Utf8(str) {
+function encodeBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
   let binary = '';
   const chunkSize = 0x8000;
@@ -127,12 +150,71 @@ function toBase64Utf8(str) {
   return btoa(binary);
 }
 
+function tryDecodeBase64Utf8(str) {
+  const cleaned = str.replace(/\s+/g, '');
+  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+    return null;
+  }
+  try {
+    const binary = atob(cleaned);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (encodeBase64Utf8(decoded).replace(/\s+/g, '') === cleaned) {
+      return decoded;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// 统一应用“透传”选项：
+// passthrough = true  -> 返回明文
+// passthrough = false -> 返回 Base64
+function applyPassthroughRule(rawText, shouldPassthrough) {
+  if (shouldPassthrough) {
+    const decodedPlain = tryDecodeBase64Utf8(rawText);
+    return decodedPlain !== null ? decodedPlain : rawText;
+  } else {
+    const alreadyBase64 = tryDecodeBase64Utf8(rawText) !== null;
+    return alreadyBase64 ? rawText.replace(/\s+/g, '') : encodeBase64Utf8(rawText);
+  }
+}
+
+function resolveRouteMatch(config, routeKey, rootDomain) {
+  const normalizedKey = routeKey.replace(/^\/+|\/+$/g, '');
+  const candidateKeys = [normalizedKey];
+
+  if (normalizedKey && !normalizedKey.includes('/')) {
+    candidateKeys.push(`${normalizedKey}/${rootDomain}`);
+  }
+
+  for (const g of config.groups || []) {
+    const prefix = deriveGroupPrefix(g);
+    for (const item of g.items || []) {
+      const fullPath = getFullRoutePath(g, item);
+      const itemSlug = (item.path || '').trim().replace(/^\/+|\/+$/g, '');
+      if (
+        candidateKeys.includes(fullPath) ||
+        (itemSlug && candidateKeys.includes(`${prefix}/${itemSlug}`)) ||
+        (itemSlug && candidateKeys.includes(itemSlug))
+      ) {
+        return { group: g, item, fullPath };
+      }
+    }
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
     const pwd = env.AUTH_PASSWORD || DEFAULT_PASSWORD;
-    
+
     if (!env.KV) return new Response("Error: KV namespace 'KV' not bound.", { status: 500 });
 
     const cookies = request.headers.get("Cookie") || "";
@@ -163,9 +245,11 @@ export default {
     let config = normalizeConfig(configStr ? JSON.parse(configStr) : DEFAULT_CONFIG);
     if (!configStr) await env.KV.put(CONFIG_KEY, JSON.stringify(DEFAULT_CONFIG));
 
-    const flatMappings = {};
+    const allTargets = new Set();
     config.groups.forEach(g => {
-      if (g.items) g.items.forEach(i => { flatMappings[i.path] = i.target; });
+      (g.items || []).forEach(i => {
+        if (i.target) allTargets.add(i.target);
+      });
     });
 
     if (path === "/") return new Response(getDisplayPage(config, url.hostname), { headers: { "Content-Type": "text/html;charset=UTF-8" } });
@@ -180,14 +264,14 @@ export default {
         return new Response(JSON.stringify({ success: true }));
       }
     }
-    
+
     if (path === "/api/backup") {
       if (request.method === "GET") {
         const list = await env.KV.list({ prefix: "backup_node_" });
         return new Response(JSON.stringify({ success: true, backups: list.keys.map(k => k.name) }));
       }
       if (request.method === "POST") {
-        const d = new Date(Date.now() + 8 * 3600000); // UTC+8
+        const d = new Date(Date.now() + 8 * 3600000);
         const pad = n => n.toString().padStart(2, '0');
         const key = `backup_node_${d.getUTCFullYear()}${pad(d.getUTCMonth()+1)}${pad(d.getUTCDate())}_${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
         await env.KV.put(key, JSON.stringify(config));
@@ -214,39 +298,37 @@ export default {
 
     if (path === "/proxy") {
       const targetUrl = url.searchParams.get("url");
-      const nodePath = url.searchParams.get("path");
-      if (!targetUrl || !Object.values(flatMappings).includes(targetUrl)) {
+      const nodePath = (url.searchParams.get("path") || "").replace(/^\/+|\/+$/g, '');
+      if (!targetUrl || !allTargets.has(targetUrl)) {
         return new Response("Forbidden", { status: 403 });
       }
 
-      let shouldPassthrough = true;
-      let matched = false;
-
+      let matchedGroup = null;
       if (nodePath) {
         for (const g of config.groups || []) {
-          const hit = (g.items || []).find(i => i.path === nodePath && i.target === targetUrl);
+          const hit = (g.items || []).find(i => getFullRoutePath(g, i) === nodePath && i.target === targetUrl);
           if (hit) {
-            shouldPassthrough = g.passthrough !== false;
-            matched = true;
+            matchedGroup = g;
             break;
           }
         }
       }
-
-      if (!matched) {
+      if (!matchedGroup) {
         for (const g of config.groups || []) {
           const hit = (g.items || []).find(i => i.target === targetUrl);
           if (hit) {
-            shouldPassthrough = g.passthrough !== false;
+            matchedGroup = g;
             break;
           }
         }
       }
+
+      const shouldPassthrough = matchedGroup ? (matchedGroup.passthrough !== false) : true;
 
       try {
         const r = await fetch(targetUrl);
         const rawText = await r.text();
-        const bodyText = shouldPassthrough ? rawText : toBase64Utf8(rawText);
+        const bodyText = applyPassthroughRule(rawText, shouldPassthrough);
         return new Response(bodyText, {
           status: r.status,
           headers: {
@@ -261,30 +343,22 @@ export default {
       }
     }
 
-    let routeKey = path.replace(/^\/+|\/+$/g, '');
+    const routeKey = path.replace(/^\/+|\/+$/g, '');
     const hostParts = url.hostname.split('.');
     const rootDomain = hostParts.length > 2 ? hostParts.slice(-2).join('.') : url.hostname;
-    
-    if (['niclai', 'edge', 'station', 'ss', 'freechina', 'bpb'].includes(routeKey)) routeKey = `${routeKey}/${rootDomain}`;
+    const match = resolveRouteMatch(config, routeKey, rootDomain);
 
-    if (routeKey in flatMappings) {
-      let matchedGroup = null;
-      let matchedItem = null;
-
-      for (const g of config.groups || []) {
-        const found = (g.items || []).find(i => i.path === routeKey);
-        if (found) {
-          matchedGroup = g;
-          matchedItem = found;
-          break;
-        }
-      }
+    if (match) {
+      const { group: matchedGroup, item: matchedItem } = match;
 
       if (matchedItem && matchedItem.enabled === false) {
-        return new Response("Node is disabled", { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+        return new Response("Node is disabled", {
+          status: 403,
+          headers: { "Content-Type": "text/plain; charset=utf-8" }
+        });
       }
 
-      const targetUrl = flatMappings[routeKey];
+      const targetUrl = matchedItem.target;
       const shouldRedirect = Boolean(matchedGroup && matchedGroup.redirect);
       const shouldPassthrough = matchedGroup ? (matchedGroup.passthrough !== false) : true;
 
@@ -295,14 +369,15 @@ export default {
       try {
         const upstreamRes = await fetch(targetUrl);
         const rawText = await upstreamRes.text();
-        const bodyText = shouldPassthrough ? rawText : toBase64Utf8(rawText);
+        const bodyText = applyPassthroughRule(rawText, shouldPassthrough);
 
         return new Response(bodyText, {
           status: upstreamRes.status,
           headers: {
             "Content-Type": "text/plain; charset=utf-8",
             "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "no-store"
+            "Cache-Control": "no-store",
+            "X-Passthrough": shouldPassthrough ? "1" : "0"
           }
         });
       } catch (e) {
@@ -329,7 +404,7 @@ function getLoginPage(errorMsg = "") {
     <div class="card">
       <div class="logo-area">
         <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统 20261211.1633</h2>
+        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统 20261211.1656</h2>
       </div>
       ${errorMsg ? `<div class="error-msg">${errorMsg}</div>` : ''}
       <form method="POST" action="/login">
@@ -347,16 +422,18 @@ function getDisplayPage(config, domain) {
   const frontendMappings = {};
 
   config.groups.filter(g => g.show).forEach(g => {
+    const prefix = deriveGroupPrefix(g);
     html += `<div class="group-container">
-      <div class="group-title"><span>${g.name}</span><svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></div>
+      <div class="group-title"><span>${g.name} <small style="color:#94A3B8;font-weight:400;">/${prefix}</small></span><svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></div>
       <div class="btn-grid">`;
-    
-    g.items.filter(i => i.show).forEach(i => {
-      frontendMappings[i.path] = i.target;
+
+    (g.items || []).filter(i => i.show).forEach(i => {
+      const fullPath = getFullRoutePath(g, i);
+      frontendMappings[fullPath] = i.target;
       const dis = i.enabled ? '' : 'disabled="disabled"';
-      html += `<button class="c-${g.color}" onclick="fetchData('${i.path}')" ${dis}>${i.name}</button>`;
+      html += `<button class="c-${g.color}" onclick="fetchData('${fullPath}')" ${dis}>${i.name}</button>`;
     });
-    
+
     html += `</div></div>`;
   });
 
@@ -414,21 +491,21 @@ function getDisplayPage(config, domain) {
       el.addEventListener('click', () => el.parentElement.classList.toggle('active'));
     });
 
-    async function fetchData(path) {
+    async function fetchData(fullPath) {
       const o = document.getElementById('output');
       const linkBox = document.getElementById('linkUrl');
       const sourceBox = document.getElementById('sourceUrl');
 
-      const subUrl = window.location.origin + '/' + path;
+      const subUrl = window.location.origin + '/' + fullPath;
       linkBox.textContent = subUrl;
-      const realUrl = MAPPINGS[path];
+      const realUrl = MAPPINGS[fullPath];
       sourceBox.textContent = realUrl || "未在配置中找到此链接";
       o.textContent = "内容高速拉取中...";
 
       if (!realUrl) return;
       try {
         const r = await fetch(
-          window.location.origin + '/proxy?path=' + encodeURIComponent(path) + '&url=' + encodeURIComponent(realUrl)
+          window.location.origin + '/proxy?path=' + encodeURIComponent(fullPath) + '&url=' + encodeURIComponent(realUrl)
         );
         if (!r.ok) { o.textContent = "请求失败，状态码: " + r.status; return; }
         o.textContent = await r.text();
@@ -473,13 +550,33 @@ function getMapPage(config, domain) {
   <script>
     const configData = ${JSON.stringify(config)};
     
+    function getGroupPrefix(g) {
+      if (g.prefix && g.prefix.trim()) return g.prefix.trim().replace(/^\\/+|\\/+$/g, '');
+      const name = g.name || '';
+      if (name.includes('日常')) return 'niclai';
+      if (name.includes('隧道')) return 'edge';
+      if (name.includes('影子')) return 'ss';
+      if (name.includes('自由中国')) return 'freechina';
+      if (name.includes('实时')) return 'bpb';
+      return (g.id || 'group').replace(/^g_?/, '');
+    }
+
+    function getFullRoutePath(g, item) {
+      const prefix = getGroupPrefix(g);
+      const rawPath = (item.path || '').trim().replace(/^\\/+|\\/+$/g, '');
+      if (!rawPath) return prefix;
+      if (rawPath === prefix || rawPath.startsWith(prefix + '/')) return rawPath;
+      return prefix + '/' + rawPath;
+    }
+
     function buildTreeData() {
       const root = { name: '全球路由', children: [] };
       configData.groups.forEach(g => {
         if(!g.show) return;
-        g.items.forEach(item => {
+        (g.items || []).forEach(item => {
           if(!item.show) return;
-          const parts = item.path.split('/').filter(Boolean);
+          const fullPath = getFullRoutePath(g, item);
+          const parts = fullPath.split('/').filter(Boolean);
           let currentLevel = root.children;
 
           parts.forEach((part, index) => {
@@ -574,9 +671,9 @@ function getAdminPage() {
     .group-card { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 20px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.02); }
     .g-header { background: #fafbfc; padding: 15px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; transition: background 0.2s; }
     .g-header:hover { background: #f1f2f6; }
-    .g-header-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 220px; }
+    .g-header-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 240px; flex-wrap: wrap; }
     .g-header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .g-header input[type="text"] { border: 1px solid #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 14px; flex: 1; max-width: 180px; }
+    .g-header input[type="text"] { border: 1px solid #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 14px; max-width: 150px; }
     
     .g-body { display: none; padding-bottom: 10px; }
     .group-card.expanded .g-body { display: block; }
@@ -664,6 +761,17 @@ function getAdminPage() {
     })};
 
     let configData = { groups: [] };
+
+    function derivePrefix(g) {
+      if (g.prefix && g.prefix.trim()) return g.prefix.trim().replace(/^\\/+|\\/+$/g, '');
+      const name = g.name || '';
+      if (name.includes('日常')) return 'niclai';
+      if (name.includes('隧道')) return 'edge';
+      if (name.includes('影子')) return 'ss';
+      if (name.includes('自由中国')) return 'freechina';
+      if (name.includes('实时')) return 'bpb';
+      return (g.id || 'group').replace(/^g_?/, '');
+    }
     
     document.addEventListener('click', e => {
       if(!e.target.closest('.color-picker')) {
@@ -676,6 +784,7 @@ function getAdminPage() {
       configData = await res.json();
       configData.groups.forEach(g => {
          g._expanded = false;
+         g.prefix = derivePrefix(g);
          if (typeof g.redirect !== 'boolean') g.redirect = false;
          if (typeof g.passthrough !== 'boolean') g.passthrough = true;
          if (typeof g.show !== 'boolean') g.show = true;
@@ -688,6 +797,7 @@ function getAdminPage() {
       container.innerHTML = '';
       
       configData.groups.forEach((g, gIdx) => {
+        const prefix = derivePrefix(g);
         let colorGrid = '';
         for(let c=1; c<=32; c++) {
           colorGrid += \`<div class="color-swatch c-\${c}" onclick="updateColor(\${gIdx}, \${c})"></div>\`;
@@ -708,6 +818,7 @@ function getAdminPage() {
               <div class="picker-grid" id="picker-\${gIdx}">\${colorGrid}</div>
             </div>
             <input type="text" value="\${g.name}" onchange="updateG(\${gIdx}, 'name', this.value)" placeholder="分组名">
+            <input type="text" value="\${prefix}" onchange="updateG(\${gIdx}, 'prefix', this.value.trim().replace(/^\\/+|\\/+$/g, ''))" placeholder="路由前缀" title="同组统一路由前缀">
           </div>
           <div class="g-header-right" onclick="event.stopPropagation()">
             <label style="font-size:14px; cursor:pointer; display:flex; align-items:center; gap:5px; margin-right:5px;">
@@ -726,7 +837,7 @@ function getAdminPage() {
         </div>
         <div class="g-body">\`;
         
-        g.items.forEach((item, iIdx) => {
+        (g.items || []).forEach((item, iIdx) => {
           html += \`
           <div class="item-row">
             <input type="text" placeholder="展示名" value="\${item.name}" onchange="updateI(\${gIdx},\${iIdx},'name',this.value)">
@@ -768,7 +879,7 @@ function getAdminPage() {
     const moveI = (g, i, d) => { swap(configData.groups[g].items, i, i+d); render(); };
     const delG = (g, e) => { if(e) e.stopPropagation(); if(confirm('确认删除整组节点吗？')) { configData.groups.splice(g, 1); render(); } };
     const delI = (g, i) => { configData.groups[g].items.splice(i, 1); render(); };
-    const addG = () => { configData.groups.push({ id:'g'+Date.now(), name:'新节点组', color: 1, redirect:false, passthrough:true, show:true, _expanded:true, items:[] }); render(); };
+    const addG = () => { configData.groups.push({ id:'g'+Date.now(), name:'新节点组', prefix:'group', color: 1, redirect:false, passthrough:true, show:true, _expanded:true, items:[] }); render(); };
     const addI = (g) => { configData.groups[g].items.push({ name:'', path:'', target:'', show:true, enabled:true }); render(); };
     
     const togglePicker = (g, e) => {
