@@ -404,7 +404,7 @@ function getLoginPage(errorMsg = "") {
     <div class="card">
       <div class="logo-area">
         <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统 20261211.1656</h2>
+        <h2 style="margin-top: 15px; margin-bottom: 0;">全球路由管理系统 20261211.1708</h2>
       </div>
       ${errorMsg ? `<div class="error-msg">${errorMsg}</div>` : ''}
       <form method="POST" action="/login">
@@ -762,29 +762,23 @@ function getAdminPage() {
 
     let configData = { groups: [] };
 
-    function derivePrefix(g) {
-      if (g.prefix && g.prefix.trim()) return g.prefix.trim().replace(/^\\/+|\\/+$/g, '');
-      const name = g.name || '';
+function derivePrefix(g) {
+      if (g && typeof g.prefix === 'string') return g.prefix;
+      const name = (g && g.name) || '';
       if (name.includes('日常')) return 'niclai';
       if (name.includes('隧道')) return 'edge';
       if (name.includes('影子')) return 'ss';
       if (name.includes('自由中国')) return 'freechina';
       if (name.includes('实时')) return 'bpb';
-      return (g.id || 'group').replace(/^g_?/, '');
+      return ((g && g.id) || 'group').replace(/^g_?/, '');
     }
-    
-    document.addEventListener('click', e => {
-      if(!e.target.closest('.color-picker')) {
-        document.querySelectorAll('.picker-grid').forEach(el => el.classList.remove('active'));
-      }
-    });
 
     async function loadData() {
       const res = await fetch('/api/config');
       configData = await res.json();
       configData.groups.forEach(g => {
          g._expanded = false;
-         g.prefix = derivePrefix(g);
+         if (typeof g.prefix !== 'string') g.prefix = derivePrefix(g);
          if (typeof g.redirect !== 'boolean') g.redirect = false;
          if (typeof g.passthrough !== 'boolean') g.passthrough = true;
          if (typeof g.show !== 'boolean') g.show = true;
@@ -797,63 +791,67 @@ function getAdminPage() {
       container.innerHTML = '';
       
       configData.groups.forEach((g, gIdx) => {
-        const prefix = derivePrefix(g);
+        const prefix = typeof g.prefix === 'string' ? g.prefix : derivePrefix(g);
         let colorGrid = '';
         for(let c=1; c<=32; c++) {
-          colorGrid += \`<div class="color-swatch c-\${c}" onclick="updateColor(\${gIdx}, \${c})"></div>\`;
+          colorGrid += `<div class="color-swatch c-${c}" onclick="updateColor(${gIdx}, ${c})"></div>`;
         }
 
         const div = document.createElement('div');
-        div.className = \`group-card \${g._expanded ? 'expanded' : ''}\`;
+        div.className = `group-card ${g._expanded ? 'expanded' : ''}`;
         div.dataset.index = gIdx; 
         
-        let html = \`
+        let html = `
         <div class="g-header" onclick="toggleCard(this, event)">
           <div class="g-header-left">
             <button class="icon-btn arrow-btn" style="border:none;">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:0.3s;"><polyline points="6 9 12 15 18 9"></polyline></svg>
             </button>
             <div class="color-picker">
-              <div class="current-color c-\${g.color}" onclick="togglePicker(\${gIdx}, event)"></div>
-              <div class="picker-grid" id="picker-\${gIdx}">\${colorGrid}</div>
+              <div class="current-color c-${g.color}" onclick="togglePicker(${gIdx}, event)"></div>
+              <div class="picker-grid" id="picker-${gIdx}">${colorGrid}</div>
             </div>
-            <input type="text" value="\${g.name}" onchange="updateG(\${gIdx}, 'name', this.value)" placeholder="分组名">
-            <input type="text" value="\${prefix}" onchange="updateG(\${gIdx}, 'prefix', this.value.trim().replace(/^\\/+|\\/+$/g, ''))" placeholder="路由前缀" title="同组统一路由前缀">
+            <label style="font-size:13px; color:#475569; display:inline-flex; align-items:center; gap:4px;" onclick="event.stopPropagation()">分组
+              <input type="text" value="${g.name}" oninput="updateG(${gIdx}, 'name', this.value)" placeholder="分组名">
+            </label>
+            <label style="font-size:13px; color:#475569; display:inline-flex; align-items:center; gap:4px;" onclick="event.stopPropagation()">路径
+              <input type="text" value="${prefix}" oninput="updateG(${gIdx}, 'prefix', this.value)" placeholder="路由前缀" title="同组统一路由前缀">
+            </label>
           </div>
           <div class="g-header-right" onclick="event.stopPropagation()">
             <label style="font-size:14px; cursor:pointer; display:flex; align-items:center; gap:5px; margin-right:5px;">
-              <input type="checkbox" style="transform:scale(1.2);" \${g.redirect?'checked':''} onchange="updateG(\${gIdx}, 'redirect', this.checked)"> 跳转
+              <input type="checkbox" style="transform:scale(1.2);" ${g.redirect?'checked':''} onchange="updateG(${gIdx}, 'redirect', this.checked)"> 跳转
             </label>
             <label style="font-size:14px; cursor:pointer; display:flex; align-items:center; gap:5px; margin-right:5px;">
-              <input type="checkbox" style="transform:scale(1.2);" \${g.passthrough!==false?'checked':''} onchange="updateG(\${gIdx}, 'passthrough', this.checked)"> 透传
+              <input type="checkbox" style="transform:scale(1.2);" ${g.passthrough!==false?'checked':''} onchange="updateG(${gIdx}, 'passthrough', this.checked)"> 透传
             </label>
             <label style="font-size:14px; cursor:pointer; display:flex; align-items:center; gap:5px; margin-right:5px;">
-              <input type="checkbox" style="transform:scale(1.2);" \${g.show?'checked':''} onchange="updateG(\${gIdx}, 'show', this.checked)"> 显示
+              <input type="checkbox" style="transform:scale(1.2);" ${g.show?'checked':''} onchange="updateG(${gIdx}, 'show', this.checked)"> 显示
             </label>
-            <button class="icon-btn" onclick="moveG(\${gIdx}, -1, event)" title="上移">\${ICONS.up}</button>
-            <button class="icon-btn" onclick="moveG(\${gIdx}, 1, event)" title="下移">\${ICONS.down}</button>
-            <button class="icon-btn" onclick="delG(\${gIdx}, event)" title="删除" style="color:#EF4444; border-color:#FCA5A5; background:#FEF2F2;">\${ICONS.del}</button>
+            <button class="icon-btn" onclick="moveG(${gIdx}, -1, event)" title="上移">${ICONS.up}</button>
+            <button class="icon-btn" onclick="moveG(${gIdx}, 1, event)" title="下移">${ICONS.down}</button>
+            <button class="icon-btn" onclick="delG(${gIdx}, event)" title="删除" style="color:#EF4444; border-color:#FCA5A5; background:#FEF2F2;">${ICONS.del}</button>
           </div>
         </div>
-        <div class="g-body">\`;
+        <div class="g-body">`;
         
         (g.items || []).forEach((item, iIdx) => {
-          html += \`
+          html += `
           <div class="item-row">
-            <input type="text" placeholder="展示名" value="\${item.name}" onchange="updateI(\${gIdx},\${iIdx},'name',this.value)">
-            <input type="text" placeholder="路由路径" value="\${item.path}" onchange="updateI(\${gIdx},\${iIdx},'path',this.value)">
-            <input type="text" class="target-input" placeholder="指向地址(真实链接)" value="\${item.target}" onchange="updateI(\${gIdx},\${iIdx},'target',this.value)">
+            <input type="text" placeholder="展示名" value="${item.name}" oninput="updateI(${gIdx},${iIdx},'name',this.value)">
+            <input type="text" placeholder="路由路径" value="${item.path}" oninput="updateI(${gIdx},${iIdx},'path',this.value)">
+            <input type="text" class="target-input" placeholder="指向地址(真实链接)" value="${item.target}" oninput="updateI(${gIdx},${iIdx},'target',this.value)">
             <div class="item-actions">
-              <label style="font-size:14px; display:flex; align-items:center; gap:4px; cursor:pointer; margin:0;"><input type="checkbox" style="transform:scale(1.1); margin:0;" \${item.show?'checked':''} onchange="updateI(\${gIdx},\${iIdx},'show',this.checked)">显示</label>
-              <label style="font-size:14px; display:flex; align-items:center; gap:4px; cursor:pointer; margin:0;"><input type="checkbox" style="transform:scale(1.1); margin:0;" \${item.enabled?'checked':''} onchange="updateI(\${gIdx},\${iIdx},'enabled',this.checked)">启用</label>
-              <button class="icon-btn" style="margin-left:4px;" onclick="moveI(\${gIdx}, \${iIdx}, -1)" title="上移">\${ICONS.up}</button>
-              <button class="icon-btn" onclick="moveI(\${gIdx}, \${iIdx}, 1)" title="下移">\${ICONS.down}</button>
-              <button class="icon-btn" style="color:#EF4444; border-color:#FCA5A5; background:#FEF2F2;" onclick="delI(\${gIdx}, \${iIdx})" title="删除">\${ICONS.del}</button>
+              <label style="font-size:14px; display:flex; align-items:center; gap:4px; cursor:pointer; margin:0;"><input type="checkbox" style="transform:scale(1.1); margin:0;" ${item.show?'checked':''} onchange="updateI(${gIdx},${iIdx},'show',this.checked)">显示</label>
+              <label style="font-size:14px; display:flex; align-items:center; gap:4px; cursor:pointer; margin:0;"><input type="checkbox" style="transform:scale(1.1); margin:0;" ${item.enabled?'checked':''} onchange="updateI(${gIdx},${iIdx},'enabled',this.checked)">启用</label>
+              <button class="icon-btn" style="margin-left:4px;" onclick="moveI(${gIdx}, ${iIdx}, -1)" title="上移">${ICONS.up}</button>
+              <button class="icon-btn" onclick="moveI(${gIdx}, ${iIdx}, 1)" title="下移">${ICONS.down}</button>
+              <button class="icon-btn" style="color:#EF4444; border-color:#FCA5A5; background:#FEF2F2;" onclick="delI(${gIdx}, ${iIdx})" title="删除">${ICONS.del}</button>
             </div>
-          </div>\`;
+          </div>`;
         });
         
-        html += \`<button class="add-btn" onclick="addI(\${gIdx})">➕ 为 "\${g.name}" 添加条目</button></div>\`;
+        html += `<button class="add-btn" onclick="addI(${gIdx})">➕ 为 "${g.name}" 添加条目</button></div>`;
         div.innerHTML = html;
         container.appendChild(div);
       });
