@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141722"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612142222"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5668,6 +5668,17 @@ function getRecordsPage() {
       .export-group { width: 100%; justify-content: flex-end; }
     }
 
+    .page-size-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .page-size-btn { padding: 5px 8px; font-size: 11.5px; background: #fff; color: #475569; border: 1px solid var(--border); border-radius: 6px; white-space: nowrap; }
+    .page-size-btn:hover { border-color: var(--primary); color: var(--primary); }
+    .page-size-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    .pagination-bar { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .pagination-bar button { padding: 6px 12px; font-size: 12px; background: #fff; color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+    .pagination-bar button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+    .pagination-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .pagination-info { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+
     .record-list { display: flex; flex-direction: column; gap: 8px; }
     .record-item { border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
     .record-item:hover { border-color: #cbd5e1; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04); }
@@ -5684,6 +5695,7 @@ function getRecordsPage() {
     .rec-pill.proj { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; }
     .rec-pill.srv { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
     .rec-pill.mode { background: #f3e8ff; color: #6d28d9; border-color: #ddd6fe; }
+    .rec-pill.dom { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
     .rec-pill.st-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; font-weight: 600; }
     .rec-pill.st-err { background: #fef2f2; color: #b91c1c; border-color: #fecaca; font-weight: 600; }
     .rec-pill.st-run { background: #fffbeb; color: #b45309; border-color: #fde68a; font-weight: 600; }
@@ -5713,6 +5725,13 @@ function getRecordsPage() {
             <option value="error">失败</option>
             <option value="running">进行中</option>
           </select>
+          <div class="page-size-bar" id="pageSizeBar">
+            <button type="button" class="page-size-btn" data-size="10">10条</button>
+            <button type="button" class="page-size-btn active" data-size="20">20条</button>
+            <button type="button" class="page-size-btn" data-size="50">50条</button>
+            <button type="button" class="page-size-btn" data-size="100">100条</button>
+            <button type="button" class="page-size-btn" data-size="all">全部</button>
+          </div>
           <button type="button" id="btnRefreshRecords" class="btn-primary">🔄 刷新</button>
         </div>
 
@@ -5726,6 +5745,8 @@ function getRecordsPage() {
         <div style="text-align:center; color:#94a3b8; font-size:13px; padding:20px 0;">正在加载部署记录...</div>
       </div>
 
+      <div id="paginationBar" class="pagination-bar" style="display:none;"></div>
+
       ${renderNavAndFooter("records")}
     </div>
   </div>
@@ -5736,6 +5757,8 @@ function getRecordsPage() {
     ${GLOBAL_SCRIPT}
     let recordsData = [];
     const expandedRecordIds = new Set();
+    let pageSize = 20;
+    let currentPage = 1;
 
     const FIELD_LABEL_MAP = {
       id: '记录ID',
@@ -5854,10 +5877,8 @@ function getRecordsPage() {
       return '';
     }
 
-    function getMethodWithDomainText(rec) {
-      const baseMethod = String(rec.method || rec.mode || rec.deployType || '标准部署').trim();
-      const domSuffix = getTagDomainSuffix(rec);
-      return domSuffix ? (baseMethod + ' · ' + domSuffix) : baseMethod;
+    function getMethodText(rec) {
+      return String(rec.method || rec.mode || rec.deployType || '标准部署').trim();
     }
 
     function getProjectText(rec) {
@@ -5868,6 +5889,8 @@ function getRecordsPage() {
     function getServerTagText(rec) {
       let raw = String(rec.identifier || rec.server || rec.account || '-').trim();
       raw = raw.replace(/\\s*[（(][^（）()]*[）)]\\s*/g, ' ').trim();
+      const dashIdx = raw.indexOf(' - ');
+      if (dashIdx > -1) raw = raw.slice(0, dashIdx).trim();
       if (/^[0-9a-f]{32}$/i.test(raw)) return '-';
       raw = raw.replace(/\\s*[\\-_/|:]?\\s*[0-9a-f]{32}$/i, '').trim();
       return raw || '-';
@@ -5905,7 +5928,8 @@ function getRecordsPage() {
         const hay = [
           getProjectText(rec),
           getServerTagText(rec),
-          getMethodWithDomainText(rec),
+          getMethodText(rec),
+          getTagDomainSuffix(rec),
           stInfo.label,
           formatRecTime(rec),
           allVals
@@ -5914,24 +5938,65 @@ function getRecordsPage() {
       });
     }
 
+    function renderPagination(totalCount) {
+      const pagBar = document.getElementById('paginationBar');
+      if (pageSize === 'all' || totalCount <= pageSize) {
+        pagBar.style.display = 'none';
+        pagBar.innerHTML = '';
+        return;
+      }
+
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+      if (currentPage > totalPages) currentPage = totalPages;
+
+      pagBar.style.display = 'flex';
+      pagBar.innerHTML =
+        '<button type="button" id="btnFirstPage"' + (currentPage <= 1 ? ' disabled' : '') + '>第一页</button>' +
+        '<button type="button" id="btnPrevPage"' + (currentPage <= 1 ? ' disabled' : '') + '>上一页</button>' +
+        '<span class="pagination-info">第 ' + currentPage + ' / ' + totalPages + ' 页（共 ' + totalCount + ' 条）</span>' +
+        '<button type="button" id="btnNextPage"' + (currentPage >= totalPages ? ' disabled' : '') + '>下一页</button>' +
+        '<button type="button" id="btnLastPage"' + (currentPage >= totalPages ? ' disabled' : '') + '>最后页</button>';
+
+      document.getElementById('btnFirstPage').addEventListener('click', () => { currentPage = 1; renderRecords(); });
+      document.getElementById('btnPrevPage').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderRecords(); } });
+      document.getElementById('btnNextPage').addEventListener('click', () => { if (currentPage < totalPages) { currentPage++; renderRecords(); } });
+      document.getElementById('btnLastPage').addEventListener('click', () => { currentPage = totalPages; renderRecords(); });
+    }
+
     function renderRecords() {
       const container = document.getElementById('recordList');
-      const list = getFilteredRecords();
+      const fullList = getFilteredRecords();
       container.innerHTML = '';
 
-      if (!list.length) {
+      if (!fullList.length) {
+        renderPagination(0);
         container.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:13px; padding:20px 0;">暂无匹配的部署记录</div>';
         return;
       }
 
-      list.forEach((rec, idx) => {
-        const recKey = String(rec.id ?? rec.key ?? (formatRecTime(rec) + '_' + idx));
-        const seqNo = rec.seq ?? (idx + 1);
+      let pagedList = fullList;
+      let startIdx = 0;
+      if (pageSize !== 'all' && fullList.length > pageSize) {
+        const totalPages = Math.max(1, Math.ceil(fullList.length / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        startIdx = (currentPage - 1) * pageSize;
+        pagedList = fullList.slice(startIdx, startIdx + pageSize);
+      } else {
+        currentPage = 1;
+      }
+
+      renderPagination(fullList.length);
+
+      pagedList.forEach((rec, idx) => {
+        const globalIdx = startIdx + idx;
+        const recKey = String(rec.id ?? rec.key ?? (formatRecTime(rec) + '_' + globalIdx));
+        const seqNo = rec.seq ?? (globalIdx + 1);
         const timeStr = formatRecTime(rec);
         const projStr = getProjectText(rec);
         const srvTagStr = getServerTagText(rec);
         const stInfo = getStatusInfo(rec);
-        const modeWithDomStr = getMethodWithDomainText(rec);
+        const modeStr = getMethodText(rec);
+        const domStr = getTagDomainSuffix(rec);
         const isOpen = expandedRecordIds.has(recKey);
         const entries = getOriginalDetailEntries(rec);
 
@@ -5947,8 +6012,9 @@ function getRecordsPage() {
         }).join('');
 
         const rawJsonStr = JSON.stringify(rec, null, 2);
+        const domPillHtml = domStr ? '<span class="rec-pill dom">🌐 ' + escapeRecHtml(domStr) + '</span>' : '';
 
-        // 顺序：序号 -> 部署时间 -> 状态 -> 项目名称 -> 服务器 -> 方式(含域名)
+        // 顺序：序号 -> 部署时间 -> 状态 -> 项目名称 -> 服务器 -> 方式 -> 自定义域(分开独立span)
         item.innerHTML =
           '<div class="record-tag-bar" data-key="' + escapeRecHtml(recKey) + '">' +
             '<div class="record-tag-main">' +
@@ -5957,7 +6023,8 @@ function getRecordsPage() {
               '<span class="rec-pill ' + stInfo.cls + '">' + escapeRecHtml(stInfo.label) + '</span>' +
               '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
               '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
-              '<span class="rec-pill mode">⚡ ' + escapeRecHtml(modeWithDomStr) + '</span>' +
+              '<span class="rec-pill mode">⚡ ' + escapeRecHtml(modeStr) + '</span>' +
+              domPillHtml +
             '</div>' +
             '<div class="record-tag-right">' +
               '<span class="rec-arrow">' + (isOpen ? '▲' : '▼') + '</span>' +
@@ -6003,6 +6070,7 @@ function getRecordsPage() {
         const data = await res.json();
         if (data.success) {
           recordsData = Array.isArray(data.records) ? data.records : (Array.isArray(data.list) ? data.list : []);
+          currentPage = 1;
           renderRecords();
         } else {
           document.getElementById('recordList').innerHTML = '<div style="text-align:center; color:#ef4444; font-size:13px; padding:20px 0;">加载记录失败</div>';
@@ -6083,8 +6151,19 @@ function getRecordsPage() {
       XLSX.writeFile(wb, 'deploy-records-' + new Date().toISOString().slice(0, 10) + '.xlsx');
     }
 
-    document.getElementById('recSearchInput').addEventListener('input', renderRecords);
-    document.getElementById('recStatusFilter').addEventListener('change', renderRecords);
+    document.querySelectorAll('#pageSizeBar .page-size-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rawSize = btn.dataset.size;
+        pageSize = rawSize === 'all' ? 'all' : parseInt(rawSize, 10);
+        currentPage = 1;
+        document.querySelectorAll('#pageSizeBar .page-size-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderRecords();
+      });
+    });
+
+    document.getElementById('recSearchInput').addEventListener('input', () => { currentPage = 1; renderRecords(); });
+    document.getElementById('recStatusFilter').addEventListener('change', () => { currentPage = 1; renderRecords(); });
     document.getElementById('btnRefreshRecords').addEventListener('click', loadRecords);
     document.getElementById('btnExportRecordsJson').addEventListener('click', exportRecordsJson);
     document.getElementById('btnExportRecordsXlsx').addEventListener('click', exportRecordsXlsx);
