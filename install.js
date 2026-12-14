@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141430"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141440"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2227,6 +2227,7 @@ function getProjectDeployPage() {
       let allPageProjects = [];
       let allProjectGroups = [];
       const expandedGroups = new Set();
+      const autoCheckedOnExpandGroups = new Set();
       const expandedProjectNodes = new Set();
 
       function escapeHtml(text) {
@@ -2327,7 +2328,7 @@ function getProjectDeployPage() {
               key: 'grp:' + grp.id,
               title: '📦 ' + (grp.name || '未命名分组'),
               isAll: false,
-              defaultChecked: true,
+              defaultChecked: false,
               items
             });
           }
@@ -2353,7 +2354,7 @@ function getProjectDeployPage() {
         infoParts.push('CF域名: ' + (acc.cfDomain === true ? '开启' : '关闭'));
 
         return '<label class="srv-check-item">' +
-          '<input type="checkbox" class="pdep-srv-cb" checked ' +
+          '<input type="checkbox" class="pdep-srv-cb" ' + (bindStatus === 'bound' ? 'checked ' : '') +
             'data-section="' + escapeHtml(sectionKey) + '" ' +
             'data-type="' + type + '" ' +
             'data-proj-id="' + escapeHtml(projId) + '" ' +
@@ -2371,8 +2372,7 @@ function getProjectDeployPage() {
 
       function renderProjectNode(section, entry) {
         const { type, proj } = entry;
-        const projKey = type + ':' + proj.id;
-        const uniqueId = section.key + '__' + projKey;
+        const uniqueId = section.key + '__' + type + ':' + proj.id;
         const isNodeOpen = expandedProjectNodes.has(uniqueId);
         const kvList = extractProjectKvs(proj);
         const envList = Array.isArray(proj.envs) ? proj.envs.filter(e => e && e.name) : [];
@@ -2431,7 +2431,6 @@ function getProjectDeployPage() {
           '</div>' +
           '<div class="proj-node-body' + (isNodeOpen ? ' active' : '') + '">' +
             '<div class="three-cards-grid">' +
-              // 卡片 1：项目详情（支持修改）
               '<div class="detail-subcard">' +
                 '<div class="detail-subcard-title"><span>📝 1. 项目详情</span><span style="font-size:11px; color:#94a3b8; font-weight:normal;">可修改</span></div>' +
                 '<div style="margin-bottom:8px;">' +
@@ -2454,7 +2453,6 @@ function getProjectDeployPage() {
                 '</div>' +
                 '<button type="button" class="mini-save-btn pdep-save-proj-edit" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '">💾 保存项目详情修改</button>' +
               '</div>' +
-              // 卡片 2：已绑定服务器列表（默认勾选）
               '<div class="detail-subcard">' +
                 '<div class="detail-subcard-title">' +
                   '<label style="display:flex; align-items:center; margin:0; cursor:pointer; font-size:13px;">' +
@@ -2464,11 +2462,10 @@ function getProjectDeployPage() {
                 '</div>' +
                 '<div class="srv-check-list">' + boundHtml + '</div>' +
               '</div>' +
-              // 卡片 3：未绑定服务器列表（含隐藏服务器，默认勾选）
               '<div class="detail-subcard">' +
                 '<div class="detail-subcard-title">' +
                   '<label style="display:flex; align-items:center; margin:0; cursor:pointer; font-size:13px;">' +
-                    '<input type="checkbox" class="pdep-card-select-all" checked data-section="' + escapeHtml(section.key) + '" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '" data-bind-status="unbound"> ⚪ 3. 未绑定服务器' +
+                    '<input type="checkbox" class="pdep-card-select-all" data-section="' + escapeHtml(section.key) + '" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '" data-bind-status="unbound"> ⚪ 3. 未绑定服务器' +
                   '</label>' +
                   '<span style="font-size:11px; color:#64748b;">' + unboundAccs.length + '</span>' +
                 '</div>' +
@@ -2517,7 +2514,6 @@ function getProjectDeployPage() {
       }
 
       function bindSectionEvents() {
-        // 组/全部项目标题点击展开或收起
         document.querySelectorAll('.group-header').forEach(h => {
           h.addEventListener('click', function (e) {
             if (e.target.tagName === 'INPUT') return;
@@ -2525,13 +2521,23 @@ function getProjectDeployPage() {
             const secKey = secEl.dataset.section;
             const body = secEl.querySelector('.group-body');
             const next = !body.classList.contains('active');
-            if (next) expandedGroups.add(secKey); else expandedGroups.delete(secKey);
+            if (next) {
+              expandedGroups.add(secKey);
+              if (secKey.startsWith('grp:') && !autoCheckedOnExpandGroups.has(secKey)) {
+                autoCheckedOnExpandGroups.add(secKey);
+                document.querySelectorAll('.pdep-proj-cb[data-section="' + secKey + '"]').forEach(pcb => {
+                  pcb.checked = true;
+                });
+                syncSectionCheckbox(secKey);
+              }
+            } else {
+              expandedGroups.delete(secKey);
+            }
             body.classList.toggle('active', next);
             this.querySelector('.sec-arrow').textContent = next ? '▲' : '▼';
           });
         });
 
-        // 组/全部项目前方复选框
         document.querySelectorAll('.pdep-sec-cb').forEach(cb => {
           cb.addEventListener('change', function (e) {
             e.stopPropagation();
@@ -2542,7 +2548,6 @@ function getProjectDeployPage() {
           });
         });
 
-        // 单个项目标签点击展开/收起三卡片
         document.querySelectorAll('.proj-node-header').forEach(h => {
           h.addEventListener('click', function (e) {
             if (e.target.tagName === 'INPUT') return;
@@ -2556,7 +2561,6 @@ function getProjectDeployPage() {
           });
         });
 
-        // 单个项目复选框
         document.querySelectorAll('.pdep-proj-cb').forEach(cb => {
           cb.addEventListener('change', function (e) {
             e.stopPropagation();
@@ -2564,7 +2568,6 @@ function getProjectDeployPage() {
           });
         });
 
-        // 卡片 2 / 卡片 3 全选框
         document.querySelectorAll('.pdep-card-select-all').forEach(cb => {
           cb.addEventListener('change', function () {
             const nodeEl = this.closest('.proj-node');
@@ -2587,7 +2590,6 @@ function getProjectDeployPage() {
           });
         });
 
-        // 卡片 1 内添加 KV / ENV / 删除行
         document.querySelectorAll('.pdep-add-kv').forEach(btn => {
           btn.addEventListener('click', function () {
             const list = this.closest('.detail-subcard').querySelector('.pdep-kv-list');
@@ -2624,7 +2626,6 @@ function getProjectDeployPage() {
           });
         });
 
-        // 保存单条项目详情修改到后端 KV
         document.querySelectorAll('.pdep-save-proj-edit').forEach(btn => {
           btn.addEventListener('click', async function () {
             const type = this.dataset.type;
@@ -2820,7 +2821,6 @@ function getProjectDeployPage() {
   </script>
 </body></html>`;
 }
-
 // ==================== 服务器部署页面（原“常用部署”） ====================
 function getDashboardPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>服务器部署 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
