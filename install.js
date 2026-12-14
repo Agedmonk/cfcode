@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141513"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141519"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -3672,12 +3672,23 @@ function getSingleDeployPage() {
 // ==================== 账户与项目模板设置页面 ====================
 function getAccountsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
+    .acc-panel { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; background: #fff; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
+    .acc-panel-header {
+      background: #fafbfc; padding: 12px 16px; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center;
+      user-select: none; transition: 0.2s; gap: 8px;
+    }
+    .acc-panel-header:hover { background: #f1f2f6; }
+    .acc-panel-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; color: #1e293b; flex-wrap: wrap; }
+    .acc-panel-count { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-weight: 500; }
+    .acc-panel-arrow { color: #94a3b8; font-size: 12px; }
+
+    .acc-panel-body { display: none; padding: 14px 16px; border-top: 1px solid var(--border); background: #fcfcfd; }
+    .acc-panel-body.active { display: block; }
+
     .form-group { margin-bottom: 12px; }
     label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
     .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-
-    .section-card { border: 1px solid var(--border); border-radius: 10px; padding: 15px; margin-bottom: 18px; background: #fafbfc; min-width: 0; }
-    .section-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; color: #1e293b; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 
     .table-wrap { width: 100%; overflow-x: auto; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
     table { width: 100%; border-collapse: collapse; min-width: 680px; }
@@ -3727,134 +3738,177 @@ function getAccountsPage() {
     <div class="card">
       ${renderPageHeader("⚙️ 账户与全局项目设置")}
 
-      <!-- 全局系统配置 -->
-      <div class="section-card">
-        <div class="section-title">
-          <span>🌐 全局系统配置（源码源前缀）</span>
+      <!-- 全局系统配置（折叠面板） -->
+      <div class="acc-panel">
+        <div class="acc-panel-header" data-collapse="true">
+          <div class="acc-panel-title">
+            <span>🌐 全局系统配置（源码源前缀）</span>
+            <span class="acc-panel-count" id="prefixCountBadge">0 项</span>
+          </div>
+          <span class="acc-panel-arrow">▼</span>
         </div>
-        <div class="prefix-manage-box">
-          <div style="font-size:12px; font-weight:600; color:#475569; margin-bottom:8px;">已保存的源码前缀列表（勾选单选设为缺省前缀，末尾自动补 /）：</div>
-          <div id="prefixListContainer"></div>
-          <div style="display:flex; gap:8px; margin-top:10px;">
-            <input type="text" id="newPrefixInput" placeholder="输入新的源前缀，如：https://ghproxy.com/https://raw.githubusercontent.com/..." style="flex:1; padding:8px 10px; font-size:12.5px;">
-            <button type="button" id="btnAddPrefix" class="btn-primary" style="padding:8px 14px; font-size:12.5px;">➕ 添加前缀</button>
+        <div class="acc-panel-body">
+          <div class="prefix-manage-box">
+            <div style="font-size:12px; font-weight:600; color:#475569; margin-bottom:8px;">已保存的源码前缀列表（勾选单选设为缺省前缀，末尾自动补 /）：</div>
+            <div id="prefixListContainer"></div>
+            <div style="display:flex; gap:8px; margin-top:10px;">
+              <input type="text" id="newPrefixInput" placeholder="输入新的源前缀，如：https://ghproxy.com/https://raw.githubusercontent.com/..." style="flex:1; padding:8px 10px; font-size:12.5px;">
+              <button type="button" id="btnAddPrefix" class="btn-primary" style="padding:8px 14px; font-size:12.5px;">➕ 添加前缀</button>
+            </div>
+          </div>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <input type="text" id="globalPrefix" placeholder="当前缺省前缀（可直接编辑或由上方单选自动填入）" style="flex:1;">
+            <button id="btnSaveConfig" class="btn-primary" style="padding:10px 18px;">保存配置</button>
           </div>
         </div>
-        <div style="display:flex; gap:10px; align-items:center;">
-          <input type="text" id="globalPrefix" placeholder="当前缺省前缀（可直接编辑或由上方单选自动填入）" style="flex:1;">
-          <button id="btnSaveConfig" class="btn-primary" style="padding:10px 18px;">保存配置</button>
+      </div>
+
+      <!-- 服务器组管理（折叠面板） -->
+      <div class="acc-panel">
+        <div class="acc-panel-header" data-collapse="true">
+          <div class="acc-panel-title">
+            <span>🔑 服务器组管理（Cloudflare 账户）</span>
+            <span class="acc-panel-count" id="accountCountBadge">0 组</span>
+          </div>
+          <span class="acc-panel-arrow">▼</span>
+        </div>
+        <div class="acc-panel-body">
+          <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+            <button id="btnAddAccount" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加服务器组</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th width="50">排序</th>
+                  <th>标识名称</th>
+                  <th>说明</th>
+                  <th>Account ID</th>
+                  <th>域名</th>
+                  <th>项目数</th>
+                  <th>CF域名</th>
+                  <th>显示状态</th>
+                  <th width="110">操作</th>
+                </tr>
+              </thead>
+              <tbody id="accountTableBody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
-      <!-- 服务器组管理 -->
-      <div class="section-card">
-        <div class="section-title">
-          <span>🔑 服务器组管理（Cloudflare 账户）</span>
-          <button id="btnAddAccount" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加服务器组</button>
+      <!-- 全局项目分组管理（折叠面板） -->
+      <div class="acc-panel">
+        <div class="acc-panel-header" data-collapse="true">
+          <div class="acc-panel-title">
+            <span>🗂️ 项目分组管理</span>
+            <span class="acc-panel-count" id="groupCountBadge">0 组</span>
+          </div>
+          <span class="acc-panel-arrow">▼</span>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th width="50">排序</th>
-                <th>标识名称</th>
-                <th>说明</th>
-                <th>Account ID</th>
-                <th>域名</th>
-                <th>项目数</th>
-                <th>CF域名</th>
-                <th>显示状态</th>
-                <th width="110">操作</th>
-              </tr>
-            </thead>
-            <tbody id="accountTableBody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- 全局项目分组管理 -->
-      <div class="section-card">
-        <div class="section-title">
-          <span>🗂️ 项目分组管理</span>
-          <button id="btnAddProjectGroup" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加项目分组</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>分组名称</th>
-                <th>包含 Workers</th>
-                <th>包含 Pages</th>
-                <th width="110">操作</th>
-              </tr>
-            </thead>
-            <tbody id="projectGroupTableBody"></tbody>
-          </table>
+        <div class="acc-panel-body">
+          <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+            <button id="btnAddProjectGroup" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加项目分组</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>分组名称</th>
+                  <th>包含 Workers</th>
+                  <th>包含 Pages</th>
+                  <th width="110">操作</th>
+                </tr>
+              </thead>
+              <tbody id="projectGroupTableBody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
-      <!-- 全局 Worker 项目库 -->
-      <div class="section-card">
-        <div class="section-title">
-          <span>🚀 全局 Worker 项目库</span>
-          <button id="btnAddWorkerProj" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加 Worker 项目</button>
+      <!-- 全局 Worker 项目库（折叠面板） -->
+      <div class="acc-panel">
+        <div class="acc-panel-header" data-collapse="true">
+          <div class="acc-panel-title">
+            <span>🚀 全局 Worker 项目库</span>
+            <span class="acc-panel-count" id="workerCountBadge">0 项</span>
+          </div>
+          <span class="acc-panel-arrow">▼</span>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>项目名称</th>
-                <th>KV 绑定与仓库</th>
-                <th>子域名</th>
-                <th>源地址</th>
-                <th>显示状态</th>
-                <th width="110">操作</th>
-              </tr>
-            </thead>
-            <tbody id="workerProjTableBody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- 全局 Pages 项目库 -->
-      <div class="section-card">
-        <div class="section-title">
-          <span>📄 全局 Pages 项目库</span>
-          <button id="btnAddPageProj" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加 Pages 项目</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>项目名称</th>
-                <th>KV 绑定与仓库</th>
-                <th>子域名</th>
-                <th>ZIP 地址</th>
-                <th>显示状态</th>
-                <th width="110">操作</th>
-              </tr>
-            </thead>
-            <tbody id="pageProjTableBody"></tbody>
-          </table>
+        <div class="acc-panel-body">
+          <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+            <button id="btnAddWorkerProj" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加 Worker 项目</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>项目名称</th>
+                  <th>KV 绑定与仓库</th>
+                  <th>子域名</th>
+                  <th>源地址</th>
+                  <th>显示状态</th>
+                  <th width="110">操作</th>
+                </tr>
+              </thead>
+              <tbody id="workerProjTableBody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
-      <!-- 数据备份与恢复管理 -->
-      <div class="section-card">
-        <div class="section-title">
-          <span>💾 数据备份与恢复管理</span>
+      <!-- 全局 Pages 项目库（折叠面板） -->
+      <div class="acc-panel">
+        <div class="acc-panel-header" data-collapse="true">
+          <div class="acc-panel-title">
+            <span>📄 全局 Pages 项目库</span>
+            <span class="acc-panel-count" id="pageCountBadge">0 项</span>
+          </div>
+          <span class="acc-panel-arrow">▼</span>
         </div>
-        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom: 12px;">
-          <button id="btnCreateBackup" class="btn-primary" style="padding:10px 16px;">立即备份到 KV</button>
-          <button id="btnExportAll" class="btn-primary" style="background:#3b82f6; padding:10px 16px;">导出全量 JSON</button>
-          <button id="btnImportTrigger" class="btn-primary" style="background:#10b981; padding:10px 16px;">导入 JSON 数据</button>
-          <input type="file" id="importFile" accept=".json" style="display:none;">
+        <div class="acc-panel-body">
+          <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+            <button id="btnAddPageProj" class="btn-primary" style="padding:8px 14px; font-size:13px;">➕ 添加 Pages 项目</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>项目名称</th>
+                  <th>KV 绑定与仓库</th>
+                  <th>子域名</th>
+                  <th>ZIP 地址</th>
+                  <th>显示状态</th>
+                  <th width="110">操作</th>
+                </tr>
+              </thead>
+              <tbody id="pageProjTableBody"></tbody>
+            </table>
+          </div>
         </div>
-        <div style="display:flex; gap:10px; align-items:center;">
-          <select id="backupSelect" style="flex:1; padding:10px; font-size:13px;">
-            <option value="">-- 选择历史快照 --</option>
-          </select>
-          <button id="btnRestoreBackup" class="btn-danger" style="padding:10px 16px;">恢复所选快照</button>
+      </div>
+
+      <!-- 数据备份与恢复管理（折叠面板） -->
+      <div class="acc-panel">
+        <div class="acc-panel-header" data-collapse="true">
+          <div class="acc-panel-title">
+            <span>💾 数据备份与恢复管理</span>
+          </div>
+          <span class="acc-panel-arrow">▼</span>
+        </div>
+        <div class="acc-panel-body">
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom: 12px;">
+            <button id="btnCreateBackup" class="btn-primary" style="padding:10px 16px;">立即备份到 KV</button>
+            <button id="btnExportAll" class="btn-primary" style="background:#3b82f6; padding:10px 16px;">导出全量 JSON</button>
+            <button id="btnImportTrigger" class="btn-primary" style="background:#10b981; padding:10px 16px;">导入 JSON 数据</button>
+            <input type="file" id="importFile" accept=".json" style="display:none;">
+          </div>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <select id="backupSelect" style="flex:1; padding:10px; font-size:13px;">
+              <option value="">-- 选择历史快照 --</option>
+            </select>
+            <button id="btnRestoreBackup" class="btn-danger" style="padding:10px 16px;">恢复所选快照</button>
+          </div>
         </div>
       </div>
 
@@ -4056,8 +4110,17 @@ function getAccountsPage() {
         edit: ${JSON.stringify(ICONS.edit)},
         del: ${JSON.stringify(ICONS.del)}
       };
-      const EYE_OPEN_STR = ${JSON.stringify(EYE_OPEN_SVG)};
       const EYE_CLOSED_STR = ${JSON.stringify(EYE_CLOSED_SVG)};
+
+      document.querySelectorAll('.acc-panel-header[data-collapse="true"]').forEach(header => {
+        header.addEventListener('click', function () {
+          const panel = this.closest('.acc-panel');
+          const body = panel.querySelector('.acc-panel-body');
+          const next = !body.classList.contains('active');
+          body.classList.toggle('active', next);
+          this.querySelector('.acc-panel-arrow').textContent = next ? '▲' : '▼';
+        });
+      });
 
       function escapeHtml(text) {
         const div = document.createElement('div');
@@ -4077,6 +4140,14 @@ function getAccountsPage() {
         const s = String(str || '').trim();
         if (!s) return '';
         return s.endsWith('/') ? s : s + '/';
+      }
+
+      function updateCounts() {
+        document.getElementById('prefixCountBadge').textContent = (prefixes || []).length + ' 项';
+        document.getElementById('accountCountBadge').textContent = (accounts || []).length + ' 组';
+        document.getElementById('groupCountBadge').textContent = (projectGroups || []).length + ' 组';
+        document.getElementById('workerCountBadge').textContent = (workerProjects || []).length + ' 项';
+        document.getElementById('pageCountBadge').textContent = (pageProjects || []).length + ' 项';
       }
 
       function extractProjectKvs(proj) {
@@ -4159,6 +4230,7 @@ function getAccountsPage() {
       }
 
       function renderPrefixList() {
+        updateCounts();
         const box = document.getElementById('prefixListContainer');
         const defInput = document.getElementById('globalPrefix');
         if (!prefixes || prefixes.length === 0) {
@@ -4239,6 +4311,7 @@ function getAccountsPage() {
       }
 
       function renderAccountTable() {
+        updateCounts();
         const tbody = document.getElementById('accountTableBody');
         tbody.innerHTML = '';
         if (!accounts || accounts.length === 0) {
@@ -4510,6 +4583,7 @@ function getAccountsPage() {
       });
 
       function renderProjectGroupTable() {
+        updateCounts();
         const tbody = document.getElementById('projectGroupTableBody');
         tbody.innerHTML = '';
         if (!projectGroups || projectGroups.length === 0) {
@@ -4634,6 +4708,7 @@ function getAccountsPage() {
       }
 
       function renderProjectTables() {
+        updateCounts();
         const wBody = document.getElementById('workerProjTableBody');
         const pBody = document.getElementById('pageProjTableBody');
         wBody.innerHTML = '';
