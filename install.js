@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141440"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141503"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -701,6 +701,71 @@ function parseCustomDomainsInput(customDomainInput) {
   return [];
 }
 
+async function fetchZoneIdsForAccount(accountId, headers) {
+  const zoneIds = [];
+  let page = 1;
+  while (page <= 10) {
+    try {
+      const res = await fetchWithTimeout(
+        `https://api.cloudflare.com/client/v4/zones?account.id=${accountId}&per_page=50&page=${page}`,
+        { headers },
+        12000
+      );
+      if (!res.ok) break;
+      const data = await res.json();
+      if (!data.success || !Array.isArray(data.result)) break;
+      data.result.forEach(z => {
+        if (z && z.id && !zoneIds.includes(z.id)) zoneIds.push(z.id);
+      });
+      const totalPages = data.result_info?.total_pages || 1;
+      if (page >= totalPages || data.result.length < 50) break;
+      page++;
+    } catch {
+      break;
+    }
+  }
+  return zoneIds;
+}
+
+function normalizeRoutePatternToUrl(pattern) {
+  const raw = String(pattern || "").trim();
+  if (!raw) return "";
+  // 去掉末尾的 /* 或 *，若没有协议则补 https://
+  const withoutWildcard = raw.replace(/\/\*$/, "").replace(/\*$/, "");
+  const clean = withoutWildcard.replace(/\/+$/, "");
+  if (!clean) return raw;
+  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+}
+
+async function fetchWorkerBoundRoutes(accountId, headers, workerName) {
+  const routesFound = [];
+  try {
+    const zoneIds = await fetchZoneIdsForAccount(accountId, headers);
+    for (const zoneId of zoneIds) {
+      try {
+        const res = await fetchWithTimeout(
+          `https://api.cloudflare.com/client/v4/zones/${zoneId}/workers/routes`,
+          { headers },
+          12000
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (data.success && Array.isArray(data.result)) {
+          data.result.forEach(r => {
+            if (r && r.script === workerName && r.pattern) {
+              const formatted = normalizeRoutePatternToUrl(r.pattern);
+              if (formatted && !routesFound.includes(formatted)) {
+                routesFound.push(formatted);
+              }
+            }
+          });
+        }
+      } catch {}
+    }
+  } catch {}
+  return routesFound;
+}
+
 // ==================== KV 账户与全局项目存储管理 ====================
 async function getStoredData(env) {
   try {
@@ -986,14 +1051,19 @@ async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl
     }
 
     const boundCustomDomains = await fetchWorkerBoundCustomDomains(accountId, headers, workerName);
+    const boundRoutes = await fetchWorkerBoundRoutes(accountId, headers, workerName);
+
     newlyBoundCustomDomains.forEach(d => {
       if (!boundCustomDomains.includes(d)) boundCustomDomains.push(d);
     });
+    boundRoutes.forEach(r => {
+      if (!boundCustomDomains.includes(r)) boundCustomDomains.push(r);
+    });
 
     if (boundCustomDomains.length > 0) {
-      log(`[自定义域] 已绑定域名: ${boundCustomDomains.join(', ')}`);
+      log(`[自定义域/路由] 已绑定域名/路由: ${boundCustomDomains.join(', ')}`);
     } else {
-      log(`[自定义域] 暂无绑定的自定义域名`);
+      log(`[自定义域/路由] 暂无绑定的自定义域名或路由`);
     }
 
     return {
