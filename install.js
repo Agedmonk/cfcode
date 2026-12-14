@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612150122"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612150131"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2094,7 +2094,7 @@ const GLOBAL_SCRIPT = `
           if (data && data.version) {
             const latestVersion = data.version;
             if (latestVersion !== '${CURRENT_VERSION}') {
-              vBtn.textContent = '✨ 发现新版 v' + latestVersion + '\n (当前 v${CURRENT_VERSION})';
+              vBtn.textContent = '✨ 发现新版 v' + latestVersion + ' (当前 v${CURRENT_VERSION})';
               vBtn.classList.add('has-update');
               vBtn.addEventListener('click', () => {
                 document.getElementById('updateModalText').innerText = '当前版本: v${CURRENT_VERSION}\\n最新版本: v' + latestVersion;
