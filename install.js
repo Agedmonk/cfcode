@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141612"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141633"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2272,7 +2272,7 @@ function getProjectDeployPage() {
   </style></head><body>
   <div class="container">
     <div class="card">
-      ${renderPageHeader("📦 按项目部署")}
+      ${renderPageHeader("📦 项目部署")}
 
       <div id="projectGroupsContainer"></div>
 
