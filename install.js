@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141650"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141655"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5652,7 +5652,6 @@ function getAccountsPage() {
 }
 
 
-
 function getRecordsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
     .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -5673,7 +5672,7 @@ function getRecordsPage() {
     .record-item { border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
     .record-item:hover { border-color: #cbd5e1; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04); }
 
-    /* 标签式收起条 */
+    /* 标签式收起条：仅显示 序号、部署时间、项目名称、服务器、状态、方式 */
     .record-tag-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: #fafbfc; cursor: pointer; user-select: none; transition: background 0.15s; }
     .record-tag-bar:hover { background: #f1f5f9; }
     .record-tag-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
@@ -5690,15 +5689,14 @@ function getRecordsPage() {
     .rec-pill.st-run { background: #fffbeb; color: #b45309; border-color: #fde68a; font-weight: 600; }
     .rec-arrow { color: #94a3b8; font-size: 12px; width: 14px; text-align: center; }
 
-    /* 展开后的卡片式详情 */
+    /* 展开后的卡片式详情：完整输出原有记录的所有详情项 */
     .record-card-detail { display: none; padding: 14px 16px; border-top: 1px solid var(--border); background: #fff; }
     .record-card-detail.active { display: block; }
-    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
     .detail-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; }
-    .detail-label { font-size: 11px; color: #64748b; margin-bottom: 3px; }
-    .detail-val { font-size: 12.5px; color: #1e293b; word-break: break-all; line-height: 1.5; }
-
-    .detail-log-box { background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.55; max-height: 260px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .detail-box.wide { grid-column: 1 / -1; }
+    .detail-label { font-size: 11px; color: #64748b; margin-bottom: 3px; word-break: break-all; }
+    .detail-val { font-size: 12.5px; color: #1e293b; word-break: break-all; line-height: 1.5; white-space: pre-wrap; }
     .detail-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
     .detail-actions button { padding: 6px 12px; font-size: 12px; }
   </style></head><body>
@@ -5778,6 +5776,28 @@ function getRecordsPage() {
       return rec.identifier || rec.account || rec.server || rec.accountId || '-';
     }
 
+    // 如实格式化单条记录的某个原始字段值
+    function stringifyFieldValue(val) {
+      if (val === null || val === undefined) return '';
+      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+        return String(val);
+      }
+      try {
+        return JSON.stringify(val, null, 2);
+      } catch (_) {
+        return String(val);
+      }
+    }
+
+    // 提取记录原有的所有详情项（保留原始键名与原始值）
+    function getOriginalDetailEntries(rec) {
+      if (!rec || typeof rec !== 'object') return [];
+      return Object.entries(rec).map(([k, v]) => ({
+        key: k,
+        valueText: stringifyFieldValue(v)
+      }));
+    }
+
     function getFilteredRecords() {
       const kw = (document.getElementById('recSearchInput').value || '').trim().toLowerCase();
       const st = document.getElementById('recStatusFilter').value;
@@ -5785,12 +5805,14 @@ function getRecordsPage() {
         const stInfo = getStatusInfo(rec);
         if (st && stInfo.key !== st) return false;
         if (!kw) return true;
+        const allVals = getOriginalDetailEntries(rec).map(e => e.key + ' ' + e.valueText).join(' ');
         const hay = [
           getProjectText(rec),
           getServerText(rec),
           getMethodText(rec),
           stInfo.label,
-          formatRecTime(rec)
+          formatRecTime(rec),
+          allVals
         ].join(' ').toLowerCase();
         return hay.includes(kw);
       });
@@ -5815,12 +5837,20 @@ function getRecordsPage() {
         const stInfo = getStatusInfo(rec);
         const modeStr = getMethodText(rec);
         const isOpen = expandedRecordIds.has(recKey);
+        const entries = getOriginalDetailEntries(rec);
 
         const item = document.createElement('div');
         item.className = 'record-item';
 
-        const domainsStr = Array.isArray(rec.domains) ? rec.domains.join(', ') : (rec.domain || rec.url || '-');
-        const detailMsg = rec.message || rec.error || rec.log || rec.details || JSON.stringify(rec, null, 2);
+        const gridHtml = entries.map(ent => {
+          const isWide = ent.valueText.length > 80 || ent.valueText.includes('\\n');
+          return '<div class="detail-box' + (isWide ? ' wide' : '') + '">' +
+            '<div class="detail-label">' + escapeRecHtml(ent.key) + '</div>' +
+            '<div class="detail-val">' + escapeRecHtml(ent.valueText) + '</div>' +
+          '</div>';
+        }).join('');
+
+        const rawJsonStr = JSON.stringify(rec, null, 2);
 
         item.innerHTML =
           '<div class="record-tag-bar" data-key="' + escapeRecHtml(recKey) + '">' +
@@ -5837,16 +5867,7 @@ function getRecordsPage() {
             '</div>' +
           '</div>' +
           '<div class="record-card-detail' + (isOpen ? ' active' : '') + '">' +
-            '<div class="detail-grid">' +
-              '<div class="detail-box"><div class="detail-label">序号 / 记录标识</div><div class="detail-val">#' + escapeRecHtml(seqNo) + ' (' + escapeRecHtml(recKey) + ')</div></div>' +
-              '<div class="detail-box"><div class="detail-label">部署时间</div><div class="detail-val">' + escapeRecHtml(timeStr) + '</div></div>' +
-              '<div class="detail-box"><div class="detail-label">项目名称</div><div class="detail-val">' + escapeRecHtml(projStr) + '</div></div>' +
-              '<div class="detail-box"><div class="detail-label">服务器</div><div class="detail-val">' + escapeRecHtml(srvStr) + '</div></div>' +
-              '<div class="detail-box"><div class="detail-label">状态</div><div class="detail-val">' + escapeRecHtml(stInfo.label) + '</div></div>' +
-              '<div class="detail-box"><div class="detail-label">方式</div><div class="detail-val">' + escapeRecHtml(modeStr) + '</div></div>' +
-              '<div class="detail-box"><div class="detail-label">关联域名 / 地址</div><div class="detail-val">' + escapeRecHtml(domainsStr) + '</div></div>' +
-            '</div>' +
-            '<div class="detail-log-box">' + escapeRecHtml(detailMsg) + '</div>' +
+            '<div class="detail-grid">' + gridHtml + '</div>' +
             '<div class="detail-actions">' +
               '<button type="button" class="btn-primary copy-rec-btn" style="background:#3b82f6;">📋 复制详情</button>' +
             '</div>' +
@@ -5867,7 +5888,7 @@ function getRecordsPage() {
         copyBtn.addEventListener('click', async (e) => {
           e.stopPropagation();
           try {
-            await navigator.clipboard.writeText(detailMsg);
+            await navigator.clipboard.writeText(rawJsonStr);
             copyBtn.textContent = '✅ 已复制';
             setTimeout(() => { copyBtn.textContent = '📋 复制详情'; }, 1500);
           } catch (_) {
@@ -5933,15 +5954,28 @@ function getRecordsPage() {
         return;
       }
       const list = getFilteredRecords();
-      const rows = list.map((rec, idx) => ({
-        '序号': rec.seq ?? (idx + 1),
-        '部署时间': formatRecTime(rec),
-        '项目名称': getProjectText(rec),
-        '服务器': getServerText(rec),
-        '状态': getStatusInfo(rec).label,
-        '方式': getMethodText(rec),
-        '详情/日志': rec.message || rec.error || rec.log || ''
-      }));
+      // 收集所有记录中出现过的原始字段键，按出现顺序排列并如实导出每一项
+      const allKeys = [];
+      const keySet = new Set();
+      list.forEach(rec => {
+        if (!rec || typeof rec !== 'object') return;
+        Object.keys(rec).forEach(k => {
+          if (!keySet.has(k)) {
+            keySet.add(k);
+            allKeys.push(k);
+          }
+        });
+      });
+
+      const rows = list.map((rec, idx) => {
+        const row = { '序号': rec.seq ?? (idx + 1) };
+        allKeys.forEach(k => {
+          const valText = stringifyFieldValue(rec[k]);
+          row[k] = valText;
+        });
+        return row;
+      });
+
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, ws, '部署记录');
