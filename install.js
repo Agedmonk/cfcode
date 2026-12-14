@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141655"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141700"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5681,15 +5681,15 @@ function getRecordsPage() {
     .rec-pill { display: inline-flex; align-items: center; font-size: 12px; line-height: 1.3; padding: 3px 8px; border-radius: 999px; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; white-space: nowrap; }
     .rec-pill.seq { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; font-weight: 600; font-variant-numeric: tabular-nums; }
     .rec-pill.time { background: #f8fafc; color: #475569; font-variant-numeric: tabular-nums; }
-    .rec-pill.proj { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; }
-    .rec-pill.srv { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    .rec-pill.proj { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+    .rec-pill.srv { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
     .rec-pill.mode { background: #f3e8ff; color: #6d28d9; border-color: #ddd6fe; }
     .rec-pill.st-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; font-weight: 600; }
     .rec-pill.st-err { background: #fef2f2; color: #b91c1c; border-color: #fecaca; font-weight: 600; }
     .rec-pill.st-run { background: #fffbeb; color: #b45309; border-color: #fde68a; font-weight: 600; }
     .rec-arrow { color: #94a3b8; font-size: 12px; width: 14px; text-align: center; }
 
-    /* 展开后的卡片式详情：完整输出原有记录的所有详情项 */
+    /* 展开后的卡片式详情 */
     .record-card-detail { display: none; padding: 14px 16px; border-top: 1px solid var(--border); background: #fff; }
     .record-card-detail.active { display: block; }
     .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
@@ -5737,10 +5737,74 @@ function getRecordsPage() {
     let recordsData = [];
     const expandedRecordIds = new Set();
 
+    const FIELD_LABEL_MAP = {
+      id: '记录ID',
+      key: '记录标识',
+      seq: '序号',
+      time: '部署时间',
+      deployedAt: '部署时间',
+      createdAt: '创建时间',
+      timestamp: '时间戳',
+      projectName: '项目名称',
+      project: '项目名称',
+      name: '项目名称',
+      workerName: 'Worker名称',
+      pageName: 'Pages名称',
+      projectType: '项目类型',
+      type: '类型',
+      identifier: '服务器',
+      account: '服务器',
+      server: '服务器',
+      accountId: '服务器ID',
+      status: '状态',
+      state: '状态',
+      result: '结果',
+      statusText: '状态说明',
+      method: '方式',
+      mode: '方式',
+      deployType: '部署方式',
+      kvs: 'KV',
+      kv: 'KV',
+      kvBindings: 'KV绑定',
+      kvBinding: 'KV变量',
+      kvName: 'KV仓库',
+      envs: 'ENV',
+      env: 'ENV',
+      envVars: '环境变量',
+      customDomains: '自定义域名',
+      selectedDomains: '已选域名',
+      domain: '域名',
+      domains: '域名列表',
+      cfDomain: 'CF域名',
+      subdomain: '子域名',
+      codeUrl: '代码源',
+      url: '地址',
+      message: '详情/消息',
+      msg: '详情/消息',
+      error: '错误信息',
+      log: '部署日志',
+      logs: '部署日志',
+      details: '详细信息',
+      duration: '耗时'
+    };
+
+    function toChineseFieldName(key) {
+      if (FIELD_LABEL_MAP[key]) return FIELD_LABEL_MAP[key];
+      const lower = String(key).toLowerCase();
+      if (FIELD_LABEL_MAP[lower]) return FIELD_LABEL_MAP[lower];
+      return String(key);
+    }
+
     function escapeRecHtml(text) {
       const div = document.createElement('div');
       div.textContent = text == null ? '' : String(text);
       return div.innerHTML;
+    }
+
+    function truncateShort(str, maxLen = 18) {
+      const s = String(str || '');
+      if (s.length <= maxLen) return s;
+      return s.slice(0, maxLen) + '...';
     }
 
     function formatRecTime(rec) {
@@ -5765,18 +5829,19 @@ function getRecordsPage() {
     }
 
     function getMethodText(rec) {
-      return rec.method || rec.mode || rec.deployType || rec.type || '标准部署';
+      return rec.method || rec.mode || rec.deployType || '标准部署';
     }
 
     function getProjectText(rec) {
-      return rec.projectName || rec.project || rec.name || rec.workerName || rec.pageName || '-';
+      return rec.projectName || rec.project || rec.workerName || rec.pageName || rec.name || '-';
     }
 
-    function getServerText(rec) {
-      return rec.identifier || rec.account || rec.server || rec.accountId || '-';
+    // 条目标签上的服务器：仅取组标识/服务器名称，不显示服务器ID（accountId），且适当缩短
+    function getServerTagText(rec) {
+      const raw = rec.identifier || rec.server || rec.account || '-';
+      return truncateShort(raw, 16);
     }
 
-    // 如实格式化单条记录的某个原始字段值
     function stringifyFieldValue(val) {
       if (val === null || val === undefined) return '';
       if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
@@ -5789,11 +5854,11 @@ function getRecordsPage() {
       }
     }
 
-    // 提取记录原有的所有详情项（保留原始键名与原始值）
     function getOriginalDetailEntries(rec) {
       if (!rec || typeof rec !== 'object') return [];
       return Object.entries(rec).map(([k, v]) => ({
-        key: k,
+        rawKey: k,
+        label: toChineseFieldName(k),
         valueText: stringifyFieldValue(v)
       }));
     }
@@ -5805,10 +5870,10 @@ function getRecordsPage() {
         const stInfo = getStatusInfo(rec);
         if (st && stInfo.key !== st) return false;
         if (!kw) return true;
-        const allVals = getOriginalDetailEntries(rec).map(e => e.key + ' ' + e.valueText).join(' ');
+        const allVals = getOriginalDetailEntries(rec).map(e => e.label + ' ' + e.valueText).join(' ');
         const hay = [
           getProjectText(rec),
-          getServerText(rec),
+          getServerTagText(rec),
           getMethodText(rec),
           stInfo.label,
           formatRecTime(rec),
@@ -5833,7 +5898,7 @@ function getRecordsPage() {
         const seqNo = rec.seq ?? (idx + 1);
         const timeStr = formatRecTime(rec);
         const projStr = getProjectText(rec);
-        const srvStr = getServerText(rec);
+        const srvTagStr = getServerTagText(rec);
         const stInfo = getStatusInfo(rec);
         const modeStr = getMethodText(rec);
         const isOpen = expandedRecordIds.has(recKey);
@@ -5845,7 +5910,7 @@ function getRecordsPage() {
         const gridHtml = entries.map(ent => {
           const isWide = ent.valueText.length > 80 || ent.valueText.includes('\\n');
           return '<div class="detail-box' + (isWide ? ' wide' : '') + '">' +
-            '<div class="detail-label">' + escapeRecHtml(ent.key) + '</div>' +
+            '<div class="detail-label">' + escapeRecHtml(ent.label) + '</div>' +
             '<div class="detail-val">' + escapeRecHtml(ent.valueText) + '</div>' +
           '</div>';
         }).join('');
@@ -5857,8 +5922,8 @@ function getRecordsPage() {
             '<div class="record-tag-main">' +
               '<span class="rec-pill seq">#' + escapeRecHtml(seqNo) + '</span>' +
               '<span class="rec-pill time">🕒 ' + escapeRecHtml(timeStr) + '</span>' +
-              '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
-              '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvStr) + '</span>' +
+              '<span class="rec-pill proj" title="' + escapeRecHtml(projStr) + '">📦 ' + escapeRecHtml(truncateShort(projStr, 24)) + '</span>' +
+              '<span class="rec-pill srv" title="' + escapeRecHtml(rec.identifier || rec.server || rec.account || '-') + '">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
               '<span class="rec-pill ' + stInfo.cls + '">' + escapeRecHtml(stInfo.label) + '</span>' +
               '<span class="rec-pill mode">⚡ ' + escapeRecHtml(modeStr) + '</span>' +
             '</div>' +
@@ -5954,7 +6019,6 @@ function getRecordsPage() {
         return;
       }
       const list = getFilteredRecords();
-      // 收集所有记录中出现过的原始字段键，按出现顺序排列并如实导出每一项
       const allKeys = [];
       const keySet = new Set();
       list.forEach(rec => {
@@ -5970,8 +6034,13 @@ function getRecordsPage() {
       const rows = list.map((rec, idx) => {
         const row = { '序号': rec.seq ?? (idx + 1) };
         allKeys.forEach(k => {
+          const cnLabel = toChineseFieldName(k);
           const valText = stringifyFieldValue(rec[k]);
-          row[k] = valText;
+          if (row[cnLabel] === undefined || cnLabel === '序号') {
+            row[cnLabel] = valText;
+          } else {
+            row[cnLabel + '(' + k + ')'] = valText;
+          }
         });
         return row;
       });
