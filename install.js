@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141708"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141722"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5672,7 +5672,7 @@ function getRecordsPage() {
     .record-item { border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
     .record-item:hover { border-color: #cbd5e1; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04); }
 
-    /* 标签式收起条：仅显示 序号、部署时间、项目名称、服务器、状态、方式 */
+    /* 标签式收起条 */
     .record-tag-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: #fafbfc; cursor: pointer; user-select: none; transition: background 0.15s; }
     .record-tag-bar:hover { background: #f1f5f9; }
     .record-tag-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
@@ -5822,15 +5822,49 @@ function getRecordsPage() {
       return { label: rec.statusText || (rec.status || '成功'), cls: 'st-ok', key: 'success' };
     }
 
-    function getMethodText(rec) {
-      return rec.method || rec.mode || rec.deployType || '标准部署';
+    // 提取自定义域名文本；无自定义域名时，若存在 CF 域名则返回 CF 域名，否则返回空字符串
+    function getTagDomainSuffix(rec) {
+      const customRaw = rec.customDomains ?? rec.selectedDomains ?? rec.domains ?? rec.domain ?? '';
+      let customStr = '';
+      if (Array.isArray(customRaw)) {
+        customStr = customRaw.map(d => {
+          if (typeof d === 'string') return d.trim();
+          if (d && typeof d === 'object') return String(d.domain || d.name || d.url || '').trim();
+          return '';
+        }).filter(Boolean).join(', ');
+      } else if (customRaw && typeof customRaw === 'object') {
+        customStr = String(customRaw.domain || customRaw.name || customRaw.url || '').trim();
+      } else {
+        customStr = String(customRaw || '').trim();
+      }
+
+      if (customStr) return customStr;
+
+      const cfRaw = rec.cfDomain ?? rec.workersDev ?? rec.cfDomains ?? '';
+      if (Array.isArray(cfRaw)) {
+        return cfRaw.map(d => typeof d === 'object' ? (d.domain || d.name || '') : String(d)).map(s => s.trim()).filter(Boolean).join(', ');
+      }
+      if (typeof cfRaw === 'string') {
+        return cfRaw.trim();
+      }
+      if (cfRaw === true) {
+        const proj = String(rec.projectName || rec.project || rec.workerName || rec.pageName || rec.name || '').trim();
+        return proj ? (proj + '.workers.dev') : 'workers.dev';
+      }
+      return '';
+    }
+
+    function getMethodWithDomainText(rec) {
+      const baseMethod = String(rec.method || rec.mode || rec.deployType || '标准部署').trim();
+      const domSuffix = getTagDomainSuffix(rec);
+      return domSuffix ? (baseMethod + ' · ' + domSuffix) : baseMethod;
     }
 
     function getProjectText(rec) {
       return rec.projectName || rec.project || rec.workerName || rec.pageName || rec.name || '-';
     }
 
-    // 条目标签上的服务器：去掉括号及括号内 ID（如 (8abc7f5493cdce4bc6f93d7a4037110b)）和独立 32 位哈希 ID
+    // 条目标签上的服务器：仅显示组标识名称，不显示组说明或服务器ID
     function getServerTagText(rec) {
       let raw = String(rec.identifier || rec.server || rec.account || '-').trim();
       raw = raw.replace(/\\s*[（(][^（）()]*[）)]\\s*/g, ' ').trim();
@@ -5871,7 +5905,7 @@ function getRecordsPage() {
         const hay = [
           getProjectText(rec),
           getServerTagText(rec),
-          getMethodText(rec),
+          getMethodWithDomainText(rec),
           stInfo.label,
           formatRecTime(rec),
           allVals
@@ -5897,7 +5931,7 @@ function getRecordsPage() {
         const projStr = getProjectText(rec);
         const srvTagStr = getServerTagText(rec);
         const stInfo = getStatusInfo(rec);
-        const modeStr = getMethodText(rec);
+        const modeWithDomStr = getMethodWithDomainText(rec);
         const isOpen = expandedRecordIds.has(recKey);
         const entries = getOriginalDetailEntries(rec);
 
@@ -5914,15 +5948,16 @@ function getRecordsPage() {
 
         const rawJsonStr = JSON.stringify(rec, null, 2);
 
+        // 顺序：序号 -> 部署时间 -> 状态 -> 项目名称 -> 服务器 -> 方式(含域名)
         item.innerHTML =
           '<div class="record-tag-bar" data-key="' + escapeRecHtml(recKey) + '">' +
             '<div class="record-tag-main">' +
               '<span class="rec-pill seq">#' + escapeRecHtml(seqNo) + '</span>' +
               '<span class="rec-pill time">🕒 ' + escapeRecHtml(timeStr) + '</span>' +
+              '<span class="rec-pill ' + stInfo.cls + '">' + escapeRecHtml(stInfo.label) + '</span>' +
               '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
               '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
-              '<span class="rec-pill ' + stInfo.cls + '">' + escapeRecHtml(stInfo.label) + '</span>' +
-              '<span class="rec-pill mode">⚡ ' + escapeRecHtml(modeStr) + '</span>' +
+              '<span class="rec-pill mode">⚡ ' + escapeRecHtml(modeWithDomStr) + '</span>' +
             '</div>' +
             '<div class="record-tag-right">' +
               '<span class="rec-arrow">' + (isOpen ? '▲' : '▼') + '</span>' +
