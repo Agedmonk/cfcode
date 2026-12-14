@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612150136"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612150149"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1947,8 +1947,8 @@ function renderPageHeader(titleHtml) {
 function renderNavAndFooter(activeKey) {
   const navItems = [
     { key: "projects", href: "/", label: "📦 项目部署" },
-    { key: "dashboard", href: "/dashboard", label: "📋 服务器部署" },
-    { key: "single", href: "/single", label: "🚀 单独部署" },
+    { key: "dashboard", href: "/dashboard", label: "☣️ 机房部署" },
+    { key: "single", href: "/single", label: "📋  单独部署" },
     { key: "records", href: "/records", label: "📜 部署记录" },
     { key: "accounts", href: "/accounts", label: "⚙️ 系统设置" },
     { key: "logout", href: "/logout", label: "🚪 退出登录", danger: true }
