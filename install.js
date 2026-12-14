@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141700"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141703"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5681,8 +5681,8 @@ function getRecordsPage() {
     .rec-pill { display: inline-flex; align-items: center; font-size: 12px; line-height: 1.3; padding: 3px 8px; border-radius: 999px; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; white-space: nowrap; }
     .rec-pill.seq { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; font-weight: 600; font-variant-numeric: tabular-nums; }
     .rec-pill.time { background: #f8fafc; color: #475569; font-variant-numeric: tabular-nums; }
-    .rec-pill.proj { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
-    .rec-pill.srv { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+    .rec-pill.proj { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; }
+    .rec-pill.srv { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
     .rec-pill.mode { background: #f3e8ff; color: #6d28d9; border-color: #ddd6fe; }
     .rec-pill.st-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; font-weight: 600; }
     .rec-pill.st-err { background: #fef2f2; color: #b91c1c; border-color: #fecaca; font-weight: 600; }
@@ -5801,12 +5801,6 @@ function getRecordsPage() {
       return div.innerHTML;
     }
 
-    function truncateShort(str, maxLen = 18) {
-      const s = String(str || '');
-      if (s.length <= maxLen) return s;
-      return s.slice(0, maxLen) + '...';
-    }
-
     function formatRecTime(rec) {
       const raw = rec.time || rec.deployedAt || rec.createdAt || rec.timestamp || '';
       if (!raw) return '-';
@@ -5836,10 +5830,9 @@ function getRecordsPage() {
       return rec.projectName || rec.project || rec.workerName || rec.pageName || rec.name || '-';
     }
 
-    // 条目标签上的服务器：仅取组标识/服务器名称，不显示服务器ID（accountId），且适当缩短
+    // 条目标签上的服务器：仅取组标识/服务器名称，不显示服务器ID（accountId）
     function getServerTagText(rec) {
-      const raw = rec.identifier || rec.server || rec.account || '-';
-      return truncateShort(raw, 16);
+      return String(rec.identifier || rec.server || rec.account || '-');
     }
 
     function stringifyFieldValue(val) {
@@ -5922,8 +5915,8 @@ function getRecordsPage() {
             '<div class="record-tag-main">' +
               '<span class="rec-pill seq">#' + escapeRecHtml(seqNo) + '</span>' +
               '<span class="rec-pill time">🕒 ' + escapeRecHtml(timeStr) + '</span>' +
-              '<span class="rec-pill proj" title="' + escapeRecHtml(projStr) + '">📦 ' + escapeRecHtml(truncateShort(projStr, 24)) + '</span>' +
-              '<span class="rec-pill srv" title="' + escapeRecHtml(rec.identifier || rec.server || rec.account || '-') + '">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
+              '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
+              '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
               '<span class="rec-pill ' + stInfo.cls + '">' + escapeRecHtml(stInfo.label) + '</span>' +
               '<span class="rec-pill mode">⚡ ' + escapeRecHtml(modeStr) + '</span>' +
             '</div>' +
