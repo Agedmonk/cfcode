@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141643"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141650"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5651,14 +5651,23 @@ function getAccountsPage() {
 </body></html>`;
 }
 
+
+
 function getRecordsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
-    .toolbar-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-    .filter-group { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 240px; }
-    .filter-group input, .filter-group select { padding: 8px 10px; font-size: 13px; background: #fff; }
-    .filter-group input { flex: 1; min-width: 160px; }
-    .export-group { display: flex; gap: 8px; flex-wrap: wrap; }
-    .export-group button { padding: 8px 12px; font-size: 12.5px; }
+    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .filter-group { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+    .filter-group input { width: 150px; min-width: 110px; padding: 7px 9px; font-size: 12.5px; background: #fff; }
+    .filter-group select { width: 102px; min-width: 92px; padding: 7px 8px; font-size: 12.5px; background: #fff; }
+    .filter-group button { padding: 7px 10px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+    .export-group { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
+    .export-group button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+    @media (max-width: 640px) {
+      .toolbar-row { flex-wrap: wrap; }
+      .filter-group { width: 100%; flex-wrap: wrap; }
+      .filter-group input { flex: 1; width: auto; }
+      .export-group { width: 100%; justify-content: flex-end; }
+    }
 
     .record-list { display: flex; flex-direction: column; gap: 8px; }
     .record-item { border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
@@ -5699,14 +5708,14 @@ function getRecordsPage() {
 
       <div class="toolbar-row">
         <div class="filter-group">
-          <input type="text" id="recSearchInput" placeholder="搜索项目名称 / 服务器 / 方式 / 状态...">
+          <input type="text" id="recSearchInput" placeholder="搜索项目/服务器/方式...">
           <select id="recStatusFilter">
             <option value="">全部状态</option>
             <option value="success">成功</option>
             <option value="error">失败</option>
             <option value="running">进行中</option>
           </select>
-          <button type="button" id="btnRefreshRecords" class="btn-primary" style="padding:8px 12px; font-size:12.5px;">🔄 刷新</button>
+          <button type="button" id="btnRefreshRecords" class="btn-primary">🔄 刷新</button>
         </div>
 
         <div class="export-group">
@@ -5885,6 +5894,27 @@ function getRecordsPage() {
       }
     }
 
+    function ensureXlsxLoaded() {
+      if (typeof XLSX !== 'undefined') return Promise.resolve(true);
+      const urls = [
+        'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+        'https://cdn.jsdelivr.net/npm/xlsx@0.20.3/dist/xlsx.full.min.js'
+      ];
+      return new Promise((resolve) => {
+        let idx = 0;
+        const tryNext = () => {
+          if (typeof XLSX !== 'undefined') return resolve(true);
+          if (idx >= urls.length) return resolve(false);
+          const s = document.createElement('script');
+          s.src = urls[idx++];
+          s.onload = () => resolve(typeof XLSX !== 'undefined');
+          s.onerror = tryNext;
+          document.head.appendChild(s);
+        };
+        tryNext();
+      });
+    }
+
     function exportRecordsJson() {
       const list = getFilteredRecords();
       const blob = new Blob([JSON.stringify(list, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -5896,9 +5926,10 @@ function getRecordsPage() {
       URL.revokeObjectURL(url);
     }
 
-    function exportRecordsXlsx() {
-      if (typeof XLSX === 'undefined') {
-        alert('未检测到 XLSX 导出组件');
+    async function exportRecordsXlsx() {
+      const ok = await ensureXlsxLoaded();
+      if (!ok || typeof XLSX === 'undefined') {
+        alert('未检测到 XLSX 导出组件，且未能从网络加载 SheetJS');
         return;
       }
       const list = getFilteredRecords();
