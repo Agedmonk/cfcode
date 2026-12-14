@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141544"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141612"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -3772,7 +3772,7 @@ function getAccountsPage() {
   </style></head><body>
   <div class="container">
     <div class="card">
-      <h2>⚙️ 账户与项目配置管理</h2>
+      ${renderPageHeader("⚙️ 账户与项目配置管理")}
 
       <div class="action-bar">
         <button id="btnBackup" class="btn-primary" style="background:#10b981;">📦 备份配置</button>
@@ -3860,11 +3860,7 @@ function getAccountsPage() {
         </div>
       </div>
 
-      <div class="nav-links">
-        <a href="/dashboard">📋 常用部署</a>
-        <a href="/records">📜 部署记录</a>
-        <a href="/">🏠 返回主页</a>
-      </div>
+      ${renderNavAndFooter("accounts")}
     </div>
   </div>
 
@@ -4142,6 +4138,8 @@ function getAccountsPage() {
       </div>
     </div>
   </div>
+
+  ${renderCommonModals()}
 
   <script>
     ${GLOBAL_SCRIPT}
