@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141619"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141612"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -3668,8 +3668,6 @@ function getSingleDeployPage() {
 </body></html>`;
 }
 
-
-// ==================== 账户与项目配置管理页面 ====================
 function getAccountsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${GLOBAL_STYLE}
     .action-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
@@ -3939,7 +3937,7 @@ function getAccountsPage() {
             </div>
           </div>
 
-          <!-- API Token 区 -->
+		  <!-- API Token 区 -->
           <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #fff; margin-top: 8px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
               <label style="margin-bottom:0; color:#1e293b;">🔑 API Token 区 <span id="activeTokenNameLabel" class="zone-badge" style="margin-left:6px;">当前使用: 未设置</span></label>
@@ -4308,7 +4306,7 @@ function getAccountsPage() {
       const selected = Array.isArray(acc.selectedDomains) ? acc.selectedDomains : [];
       const used = selected.map(s => String(s || '').trim().toLowerCase()).filter(d => d && visibleSet.has(d));
       if (used.length > 0) return used;
-      if (acc.domain) return String(acc.domain).split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+      if (acc.domain) return String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
       return [];
     }
 
@@ -4379,7 +4377,7 @@ function getAccountsPage() {
       });
 
       document.querySelectorAll('#accountList .account-header').forEach(h => h.addEventListener('click', function (e) {
-        if (e.target.closest('.cf-usage-box')) return;
+		if (e.target.closest('.cf-usage-box')) return;
         if (e.target.closest('button')) return;
         const list = this.nextElementSibling;
         list.classList.toggle('active');
@@ -5004,7 +5002,7 @@ function getAccountsPage() {
       const rows = document.querySelectorAll('#boundDomainList .dom-row-item');
       if (rows.length !== draftBoundDomains.length) return;
       rows.forEach((row, idx) => {
-        draftBoundDomains[idx].domain = row.querySelector('.dom-val-inp').value.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').toLowerCase();
+        draftBoundDomains[idx].domain = row.querySelector('.dom-val-inp').value.trim().replace(/^https?:\\/\\//i, '').replace(/\\/$/, '').toLowerCase();
         draftBoundDomains[idx].show = row.querySelector('.dom-show-cb').checked;
       });
       const shownSet = new Set(draftBoundDomains.filter(d => d.show && d.domain).map(d => d.domain));
@@ -5323,9 +5321,10 @@ function getAccountsPage() {
       syncShowCfUsageVisibility();
       renderAttachGrids([], []);
       document.getElementById('editModal').classList.add('active');
+	  
     }
-
-    function syncShowCfUsageVisibility() {
+	
+	function syncShowCfUsageVisibility() {
       const accShown = document.getElementById('editAccountShow').checked;
       const wrap = document.getElementById('editShowCfUsageWrap');
       const cb = document.getElementById('editShowCfUsage');
@@ -5337,7 +5336,7 @@ function getAccountsPage() {
       }
     }
     document.getElementById('editAccountShow').addEventListener('change', syncShowCfUsageVisibility);
-
+	
     function openEditAccount(id) {
       const acc = accounts.find(a => a.identifier === id); if (!acc) return;
       editingIdentifier = id;
@@ -5349,6 +5348,7 @@ function getAccountsPage() {
       document.getElementById('editCfPassword').value = acc.cfPassword || '';
       document.getElementById('editEmailPassword').value = acc.emailPassword || '';
       document.getElementById('editAccountId').value = acc.accountId || '';
+	  
       document.getElementById('editApiKey').value = acc.apiKey || '';
 
       if (Array.isArray(acc.apiTokens) && acc.apiTokens.length > 0) {
@@ -5372,7 +5372,7 @@ function getAccountsPage() {
           show: d.show === true
         }));
       } else if (acc.domain) {
-        draftBoundDomains = String(acc.domain).split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map((d, idx) => ({
+        draftBoundDomains = String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map((d, idx) => ({
           id: 'dom_leg_' + idx,
           domain: d,
           show: true
@@ -5396,7 +5396,7 @@ function getAccountsPage() {
       document.getElementById('accEnvList').innerHTML = '';
       (acc.envs || []).forEach(e => buildEnvRow('accEnvList', e.name, e.value, e.action));
 
-      document.getElementById('editAccountShow').checked = acc.show !== false;
+	  document.getElementById('editAccountShow').checked = acc.show !== false;
       document.getElementById('editShowCfUsage').checked = (acc.show !== false) && (acc.showCfUsage === true);
       syncShowCfUsageVisibility();
       renderAttachGrids(acc.attachedWorkers || [], acc.attachedPages || []);
@@ -5446,10 +5446,10 @@ function getAccountsPage() {
         if (cb.dataset.type === 'worker') wSet.add(cb.value);
         else pSet.add(cb.value);
       });
-
-      const accountShown = document.getElementById('editAccountShow').checked;
+	  
+	  const accountShown = document.getElementById('editAccountShow').checked;
       const showCfUsage = accountShown && document.getElementById('editShowCfUsage').checked;
-
+	  
       const payload = {
         originalIdentifier: editingIdentifier || '',
         identifier,
@@ -5465,7 +5465,7 @@ function getAccountsPage() {
         selectedDomains,
         domain: domainSummary,
         cfDomain,
-        showCfUsage,
+		showCfUsage,
         show: accountShown,
         envs: getEnvs('accEnvList'),
         attachedWorkers: Array.from(wSet),
@@ -5650,7 +5650,6 @@ function getAccountsPage() {
   </script>
 </body></html>`;
 }
-
 
 // ==================== 部署记录页面 ====================
 function getRecordsPage() {
