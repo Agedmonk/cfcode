@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141533"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141539"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -3670,7 +3670,12 @@ function getSingleDeployPage() {
 
 // ==================== 账户与项目配置管理页面 ====================
 function getAccountsPage() {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${GLOBAL_STYLE}
+  const safeStyle = typeof GLOBAL_STYLE === 'string' ? GLOBAL_STYLE : '';
+  const safeScript = typeof GLOBAL_SCRIPT === 'string' ? GLOBAL_SCRIPT : '';
+  const safeIcons = typeof ICONS === 'object' && ICONS ? ICONS : { up: '↑', down: '↓', edit: '✎', del: '🗑' };
+  const safeEyeClosed = typeof EYE_CLOSED_SVG === 'string' ? EYE_CLOSED_SVG : '👁';
+
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${safeStyle}
     .action-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
     .action-bar button { padding: 10px; font-size: 13px; }
 
@@ -3769,10 +3774,13 @@ function getAccountsPage() {
     .sub-inner-body.active { display: block; }
 
     .list-item-card { display: flex; gap: 6px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; padding: 7px 8px; border-radius: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+    .page-error-banner { display: none; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; line-height: 1.5; }
+    .page-error-banner.active { display: block; }
   </style></head><body>
   <div class="container">
     <div class="card">
       <h2>⚙️ 账户与项目配置管理</h2>
+      <div id="pageErrorBanner" class="page-error-banner"></div>
 
       <div class="action-bar">
         <button id="btnBackup" class="btn-primary" style="background:#10b981;">📦 备份配置</button>
@@ -3916,7 +3924,7 @@ function getAccountsPage() {
               <label>Cloudflare 登录密码</label>
               <div class="pwd-wrap">
                 <input type="password" id="editCfPassword" placeholder="输入 CF 登录密码">
-                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+                <div class="pwd-toggle" onclick="togglePwd(this)">${safeEyeClosed}</div>
               </div>
             </div>
           </div>
@@ -3925,7 +3933,7 @@ function getAccountsPage() {
               <label>对应邮箱登录密码</label>
               <div class="pwd-wrap">
                 <input type="password" id="editEmailPassword" placeholder="输入邮箱密码">
-                <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+                <div class="pwd-toggle" onclick="togglePwd(this)">${safeEyeClosed}</div>
               </div>
             </div>
             <div class="form-group">
@@ -3937,7 +3945,7 @@ function getAccountsPage() {
             <label>API Key</label>
             <div class="pwd-wrap">
               <input type="password" id="editApiKey" placeholder="Global API Key（可选）">
-              <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+              <div class="pwd-toggle" onclick="togglePwd(this)">${safeEyeClosed}</div>
             </div>
           </div>
 
@@ -4143,9 +4151,19 @@ function getAccountsPage() {
   </div>
 
   <script>
-    ${GLOBAL_SCRIPT}
-    const ICONS = ${JSON.stringify(ICONS)};
-    const EYE_CLOSED = ${JSON.stringify(EYE_CLOSED_SVG)};
+    ${safeScript}
+    const ICONS = ${JSON.stringify(safeIcons)};
+    const EYE_CLOSED = ${JSON.stringify(safeEyeClosed)};
+
+    if (typeof window.togglePwd !== 'function') {
+      window.togglePwd = function (el) {
+        const wrap = el && el.closest ? el.closest('.pwd-wrap') : null;
+        const inp = wrap ? wrap.querySelector('input') : null;
+        if (!inp) return;
+        inp.type = inp.type === 'password' ? 'text' : 'password';
+      };
+    }
+
     let accounts = [];
     let workerProjects = [];
     let pageProjects = [];
@@ -4174,6 +4192,33 @@ function getAccountsPage() {
       pgrpExpanded: {}
     };
 
+    function showPageError(msg) {
+      const banner = document.getElementById('pageErrorBanner');
+      if (!banner) return;
+      if (!msg) {
+        banner.textContent = '';
+        banner.classList.remove('active');
+        return;
+      }
+      banner.textContent = msg;
+      banner.classList.add('active');
+    }
+
+    async function fetchJsonSafe(url, options) {
+      const res = await fetch(url, options);
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch (err) {
+        throw new Error('接口返回非 JSON 内容 (HTTP ' + res.status + '): ' + rawText.slice(0, 120));
+      }
+      if (!res.ok) {
+        throw new Error((data && data.error) || ('请求失败 (HTTP ' + res.status + ')'));
+      }
+      return data;
+    }
+
     function escapeHtml(text) {
       const div = document.createElement('div');
       div.textContent = text == null ? '' : String(text);
@@ -4183,8 +4228,8 @@ function getAccountsPage() {
     function cleanDomain(raw) {
       return String(raw || '')
         .trim()
-        .replace(/^https?:\\/\\//i, '')
-        .replace(/\\/.*$/, '')
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/.*$/, '')
         .toLowerCase();
     }
 
@@ -4263,13 +4308,76 @@ function getAccountsPage() {
     }
 
     document.getElementById('sysDefaultPrefixSelect').addEventListener('change', async function () {
-      sysDefaultPrefix = ensureTrailingSlash(this.value);
-      await fetch('/api/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ defaultPrefix: sysDefaultPrefix, prefixes: prefixList })
-      });
+      try {
+        showPageError('');
+        sysDefaultPrefix = ensureTrailingSlash(this.value);
+        await fetchJsonSafe('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ defaultPrefix: sysDefaultPrefix, prefixes: prefixList })
+        });
+      } catch (err) {
+        showPageError('保存缺省前缀失败: ' + err.message);
+      }
     });
+
+    async function loadAccounts() {
+      try {
+        showPageError('');
+        const data = await fetchJsonSafe('/api/accounts');
+        if (data && data.success) {
+          accounts = Array.isArray(data.accounts) ? data.accounts : [];
+          workerProjects = Array.isArray(data.workerProjects) ? data.workerProjects : [];
+          pageProjects = Array.isArray(data.pageProjects) ? data.pageProjects : [];
+          projectGroups = Array.isArray(data.projectGroups) ? data.projectGroups : [];
+          prefixList = Array.isArray(data.prefixes) ? data.prefixes.map(ensureTrailingSlash).filter(Boolean) : [];
+          sysDefaultPrefix = ensureTrailingSlash(data.defaultPrefix || "");
+          if (sysDefaultPrefix && !prefixList.includes(sysDefaultPrefix)) {
+            prefixList.unshift(sysDefaultPrefix);
+          }
+          renderPrefixDropdown();
+          renderAll();
+        } else {
+          showPageError('加载配置失败: ' + ((data && data.error) || '接口未返回 success: true'));
+          renderAll();
+        }
+      } catch (err) {
+        showPageError('无法加载设置数据: ' + err.message);
+        renderAll();
+      }
+    }
+
+    async function saveAccountsOrder() {
+      try {
+        showPageError('');
+        await fetchJsonSafe('/api/accounts/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accounts })
+        });
+        renderAccounts();
+      } catch (err) {
+        showPageError('保存服务器组排序失败: ' + err.message);
+      }
+    }
+
+    async function saveGlobalProjectsToServer() {
+      try {
+        showPageError('');
+        const res = await fetchJsonSafe('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workerProjects, pageProjects, projectGroups })
+        });
+        if (res && res.success) {
+          renderAll();
+        } else {
+          showPageError('保存项目/分组失败: ' + ((res && res.error) || '未知错误'));
+        }
+      } catch (err) {
+        showPageError('保存项目/分组失败: ' + err.message);
+      }
+    }
 
     function renderPrefixManageList() {
       const list = document.getElementById('prefixManageList');
@@ -4280,9 +4388,9 @@ function getAccountsPage() {
       list.innerHTML = draftPrefixes.map((p, idx) =>
         '<div class="prefix-manage-row">' +
           '<input type="text" class="prefix-edit-input" data-idx="' + idx + '" value="' + escapeHtml(p) + '">' +
-          '<button type="button" class="btn-icon pfx-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + ICONS.up + '</button>' +
-          '<button type="button" class="btn-icon pfx-dn" data-idx="' + idx + '" ' + (idx === draftPrefixes.length - 1 ? 'disabled' : '') + ' title="下移">' + ICONS.down + '</button>' +
-          '<button type="button" class="btn-icon pfx-del" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + ICONS.del + '</button>' +
+          '<button type="button" class="btn-icon pfx-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + safeIcons.up + '</button>' +
+          '<button type="button" class="btn-icon pfx-dn" data-idx="' + idx + '" ' + (idx === draftPrefixes.length - 1 ? 'disabled' : '') + ' title="下移">' + safeIcons.down + '</button>' +
+          '<button type="button" class="btn-icon pfx-del" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + safeIcons.del + '</button>' +
         '</div>'
       ).join('');
 
@@ -4336,24 +4444,28 @@ function getAccountsPage() {
     });
 
     document.getElementById('btnSavePrefixModal').addEventListener('click', async () => {
-      const cleaned = Array.from(document.querySelectorAll('#prefixManageList .prefix-edit-input'))
-        .map(inp => ensureTrailingSlash(inp.value))
-        .filter(Boolean);
-      prefixList = Array.from(new Set(cleaned));
-      if (sysDefaultPrefix && !prefixList.includes(sysDefaultPrefix)) {
-        sysDefaultPrefix = prefixList[0] || '';
-      }
-      const res = await fetch('/api/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ defaultPrefix: sysDefaultPrefix, prefixes: prefixList })
-      });
-      const data = await res.json();
-      if (data.success) {
-        prefixList = Array.isArray(data.prefixes) ? data.prefixes : prefixList;
-        sysDefaultPrefix = data.defaultPrefix || sysDefaultPrefix;
-        renderPrefixDropdown();
-        document.getElementById('prefixModal').classList.remove('active');
+      try {
+        showPageError('');
+        const cleaned = Array.from(document.querySelectorAll('#prefixManageList .prefix-edit-input'))
+          .map(inp => ensureTrailingSlash(inp.value))
+          .filter(Boolean);
+        prefixList = Array.from(new Set(cleaned));
+        if (sysDefaultPrefix && !prefixList.includes(sysDefaultPrefix)) {
+          sysDefaultPrefix = prefixList[0] || '';
+        }
+        const data = await fetchJsonSafe('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ defaultPrefix: sysDefaultPrefix, prefixes: prefixList })
+        });
+        if (data && data.success) {
+          prefixList = Array.isArray(data.prefixes) ? data.prefixes : prefixList;
+          sysDefaultPrefix = data.defaultPrefix || sysDefaultPrefix;
+          renderPrefixDropdown();
+          document.getElementById('prefixModal').classList.remove('active');
+        }
+      } catch (err) {
+        showPageError('保存前缀设置失败: ' + err.message);
       }
     });
 
@@ -4383,7 +4495,7 @@ function getAccountsPage() {
         })).filter(d => d.domain);
       }
       if (acc.domain) {
-        return String(acc.domain).split(/[,，;；\\s]+/).map(cleanDomain).filter(Boolean)
+        return String(acc.domain).split(/[,，;；\s]+/).map(cleanDomain).filter(Boolean)
           .map((dom, idx) => ({ id: 'dom_leg_' + idx, domain: dom, show: true }));
       }
       return [];
@@ -4451,10 +4563,10 @@ function getAccountsPage() {
               '<span class="tag-pill page">Pages: ' + pCount + '</span>' +
             '</div>' +
             '<div class="account-header-right">' +
-              '<button type="button" class="btn-icon acc-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + ICONS.up + '</button>' +
-              '<button type="button" class="btn-icon acc-dn" data-idx="' + idx + '" ' + (idx === accounts.length - 1 ? 'disabled' : '') + ' title="下移">' + ICONS.down + '</button>' +
-              '<button type="button" class="btn-icon acc-ed" data-idx="' + idx + '" title="编辑">' + ICONS.edit + '</button>' +
-              '<button type="button" class="btn-icon acc-dl" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + ICONS.del + '</button>' +
+              '<button type="button" class="btn-icon acc-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + safeIcons.up + '</button>' +
+              '<button type="button" class="btn-icon acc-dn" data-idx="' + idx + '" ' + (idx === accounts.length - 1 ? 'disabled' : '') + ' title="下移">' + safeIcons.down + '</button>' +
+              '<button type="button" class="btn-icon acc-ed" data-idx="' + idx + '" title="编辑">' + safeIcons.edit + '</button>' +
+              '<button type="button" class="btn-icon acc-dl" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + safeIcons.del + '</button>' +
             '</div>' +
           '</div>' +
           '<div class="project-list">' +
@@ -4493,9 +4605,12 @@ function getAccountsPage() {
         const acc = accounts[parseInt(this.dataset.idx, 10)];
         if (!acc) return;
         if (!confirm('确定删除服务器组 [' + acc.identifier + '] 吗？')) return;
-        const res = await fetch('/api/accounts?identifier=' + encodeURIComponent(acc.identifier), { method: 'DELETE' });
-        const d = await res.json();
-        if (d.success) loadAccounts();
+        try {
+          const d = await fetchJsonSafe('/api/accounts?identifier=' + encodeURIComponent(acc.identifier), { method: 'DELETE' });
+          if (d && d.success) loadAccounts();
+        } catch (err) {
+          showPageError('删除服务器组失败: ' + err.message);
+        }
       }));
     }
 
@@ -4534,8 +4649,8 @@ function getAccountsPage() {
             '<div style="margin-top:3px; word-break:break-all;">源: ' + escapeHtml(p.codeUrl || '默认源') + '</div>' +
           '</div>' +
           '<div class="project-detail-actions">' +
-            '<button type="button" class="btn-icon p-ed" data-id="' + escapeHtml(p.id) + '" title="编辑">' + ICONS.edit + '</button>' +
-            '<button type="button" class="btn-icon p-dl" data-id="' + escapeHtml(p.id) + '" style="color:#e74c3c;" title="删除">' + ICONS.del + '</button>' +
+            '<button type="button" class="btn-icon p-ed" data-id="' + escapeHtml(p.id) + '" title="编辑">' + safeIcons.edit + '</button>' +
+            '<button type="button" class="btn-icon p-dl" data-id="' + escapeHtml(p.id) + '" style="color:#e74c3c;" title="删除">' + safeIcons.del + '</button>' +
           '</div>';
         return div;
       }
@@ -4600,10 +4715,10 @@ function getAccountsPage() {
               '<span class="tag-pill page">P: ' + pItems.length + '</span>' +
             '</div>' +
             '<div class="pgrp-header-right">' +
-              '<button type="button" class="btn-icon g-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + ICONS.up + '</button>' +
-              '<button type="button" class="btn-icon g-dn" data-idx="' + idx + '" ' + (idx === projectGroups.length - 1 ? 'disabled' : '') + ' title="下移">' + ICONS.down + '</button>' +
-              '<button type="button" class="btn-icon g-ed" data-gid="' + escapeHtml(grp.id) + '" title="编辑">' + ICONS.edit + '</button>' +
-              '<button type="button" class="btn-icon g-dl" data-gid="' + escapeHtml(grp.id) + '" style="color:#e74c3c;" title="删除">' + ICONS.del + '</button>' +
+              '<button type="button" class="btn-icon g-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + safeIcons.up + '</button>' +
+              '<button type="button" class="btn-icon g-dn" data-idx="' + idx + '" ' + (idx === projectGroups.length - 1 ? 'disabled' : '') + ' title="下移">' + safeIcons.down + '</button>' +
+              '<button type="button" class="btn-icon g-ed" data-gid="' + escapeHtml(grp.id) + '" title="编辑">' + safeIcons.edit + '</button>' +
+              '<button type="button" class="btn-icon g-dl" data-gid="' + escapeHtml(grp.id) + '" style="color:#e74c3c;" title="删除">' + safeIcons.del + '</button>' +
               '<span style="color:#94a3b8; font-size:12px; margin-left:4px;">' + (isOpen ? '▲' : '▼') + '</span>' +
             '</div>' +
           '</div>' +
@@ -4681,9 +4796,9 @@ function getAccountsPage() {
           '<input type="text" class="dt-name" data-idx="' + idx + '" placeholder="名称(如主Token)" value="' + escapeHtml(t.name) + '" style="flex:1; min-width:95px; padding:6px 8px !important; font-size:12px !important;">' +
           '<div class="pwd-wrap" style="flex:2; min-width:140px;">' +
             '<input type="password" class="dt-val" data-idx="' + idx + '" placeholder="API Token" value="' + escapeHtml(t.value) + '" style="padding:6px 28px 6px 8px !important; font-size:12px !important;">' +
-            '<div class="pwd-toggle" onclick="togglePwd(this)">' + EYE_CLOSED + '</div>' +
+            '<div class="pwd-toggle" onclick="togglePwd(this)">' + safeEyeClosed + '</div>' +
           '</div>' +
-          '<button type="button" class="btn-icon dt-del" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + ICONS.del + '</button>' +
+          '<button type="button" class="btn-icon dt-del" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + safeIcons.del + '</button>' +
         '</div>'
       ).join('');
 
@@ -4763,9 +4878,9 @@ function getAccountsPage() {
             '<input type="checkbox" class="bd-show" data-idx="' + idx + '" ' + (d.show ? 'checked' : '') + '> 显示' +
           '</label>' +
           '<input type="text" class="bd-val" data-idx="' + idx + '" placeholder="根域名(如 example.com)" value="' + escapeHtml(d.domain) + '" style="flex:1; min-width:140px; padding:6px 8px !important; font-size:12px !important;">' +
-          '<button type="button" class="btn-icon bd-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + ICONS.up + '</button>' +
-          '<button type="button" class="btn-icon bd-dn" data-idx="' + idx + '" ' + (idx === draftBoundDomains.length - 1 ? 'disabled' : '') + ' title="下移">' + ICONS.down + '</button>' +
-          '<button type="button" class="btn-icon bd-del" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + ICONS.del + '</button>' +
+          '<button type="button" class="btn-icon bd-up" data-idx="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="上移">' + safeIcons.up + '</button>' +
+          '<button type="button" class="btn-icon bd-dn" data-idx="' + idx + '" ' + (idx === draftBoundDomains.length - 1 ? 'disabled' : '') + ' title="下移">' + safeIcons.down + '</button>' +
+          '<button type="button" class="btn-icon bd-del" data-idx="' + idx + '" style="color:#e74c3c;" title="删除">' + safeIcons.del + '</button>' +
         '</div>'
       ).join('');
 
@@ -4815,7 +4930,7 @@ function getAccountsPage() {
           '<option value="keep"' + (action === 'keep' ? ' selected' : '') + '>同名保留</option>' +
           '<option value="replace"' + (action === 'replace' ? ' selected' : '') + '>同名替换</option>' +
         '</select>' +
-        '<button type="button" class="btn-icon rm-aenv" style="color:#e74c3c;">' + ICONS.del + '</button>';
+        '<button type="button" class="btn-icon rm-aenv" style="color:#e74c3c;">' + safeIcons.del + '</button>';
       div.querySelector('.rm-aenv').addEventListener('click', () => div.remove());
       document.getElementById('accEnvList').appendChild(div);
     }
@@ -4951,38 +5066,42 @@ function getAccountsPage() {
       const pSet = new Set();
       document.querySelectorAll('#attachPageBox .att-p-cb:checked, #attachGroupBox .att-grp-p:checked').forEach(c => pSet.add(c.value));
 
-      const res = await fetch('/api/accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          originalIdentifier: editingIdentifier || '',
-          identifier,
-          description: document.getElementById('editDescription').value.trim(),
-          cfAccount: document.getElementById('editCfAccount').value.trim(),
-          cfPassword: document.getElementById('editCfPassword').value,
-          emailPassword: document.getElementById('editEmailPassword').value,
-          accountId,
-          apiKey: document.getElementById('editApiKey').value.trim(),
-          apiTokens: validTokens,
-          token: activeTok,
-          customDomains: validBoundDoms,
-          selectedDomains: finalSelectedDoms,
-          domain: finalSelectedDoms.join(', '),
-          cfDomain: document.getElementById('editCfDomain').checked,
-          show: document.getElementById('editAccountShow').checked,
-          showCfUsage: document.getElementById('editShowCfUsage').checked,
-          attachedGroups,
-          attachedWorkers: Array.from(wSet),
-          attachedPages: Array.from(pSet),
-          envs
-        })
-      });
-      const d = await res.json();
-      if (d.success) {
-        document.getElementById('editModal').classList.remove('active');
-        loadAccounts();
-      } else {
-        alert('保存失败: ' + (d.error || '未知错误'));
+      try {
+        showPageError('');
+        const d = await fetchJsonSafe('/api/accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            originalIdentifier: editingIdentifier || '',
+            identifier,
+            description: document.getElementById('editDescription').value.trim(),
+            cfAccount: document.getElementById('editCfAccount').value.trim(),
+            cfPassword: document.getElementById('editCfPassword').value,
+            emailPassword: document.getElementById('editEmailPassword').value,
+            accountId,
+            apiKey: document.getElementById('editApiKey').value.trim(),
+            apiTokens: validTokens,
+            token: activeTok,
+            customDomains: validBoundDoms,
+            selectedDomains: finalSelectedDoms,
+            domain: finalSelectedDoms.join(', '),
+            cfDomain: document.getElementById('editCfDomain').checked,
+            show: document.getElementById('editAccountShow').checked,
+            showCfUsage: document.getElementById('editShowCfUsage').checked,
+            attachedGroups,
+            attachedWorkers: Array.from(wSet),
+            attachedPages: Array.from(pSet),
+            envs
+          })
+        });
+        if (d && d.success) {
+          document.getElementById('editModal').classList.remove('active');
+          loadAccounts();
+        } else {
+          alert('保存失败: ' + ((d && d.error) || '未知错误'));
+        }
+      } catch (err) {
+        alert('保存失败: ' + err.message);
       }
     });
 
@@ -4993,7 +5112,7 @@ function getAccountsPage() {
         '<input type="text" class="pkv-b" placeholder="KV变量(如KV)" value="' + escapeHtml(binding) + '" style="flex:1; padding:7px 8px !important; font-size:12px !important;">' +
         '<input type="text" class="pkv-n" placeholder="KV仓库名" value="' + escapeHtml(name) + '" style="flex:1.4; padding:7px 8px !important; font-size:12px !important;">' +
         '<select class="pkv-a" style="width:100px; padding:7px 6px !important; font-size:12px !important;"><option value="keep"' + (action === 'keep' ? ' selected' : '') + '>保留</option><option value="clear"' + (action === 'clear' ? ' selected' : '') + '>清空</option></select>' +
-        '<button type="button" class="btn-icon rm-pkv" style="color:#e74c3c;">' + ICONS.del + '</button>';
+        '<button type="button" class="btn-icon rm-pkv" style="color:#e74c3c;">' + safeIcons.del + '</button>';
       div.querySelector('.rm-pkv').addEventListener('click', () => div.remove());
       document.getElementById('projKvList').appendChild(div);
     }
@@ -5005,7 +5124,7 @@ function getAccountsPage() {
         '<input type="text" class="pe-n" placeholder="变量名" value="' + escapeHtml(name) + '" style="flex:1; padding:7px 8px !important; font-size:12px !important;">' +
         '<input type="text" class="pe-v" placeholder="变量值" value="' + escapeHtml(val) + '" style="flex:1.4; padding:7px 8px !important; font-size:12px !important;">' +
         '<select class="pe-a" style="width:100px; padding:7px 6px !important; font-size:12px !important;"><option value="keep"' + (action === 'keep' ? ' selected' : '') + '>保留</option><option value="replace"' + (action === 'replace' ? ' selected' : '') + '>替换</option></select>' +
-        '<button type="button" class="btn-icon rm-pe" style="color:#e74c3c;">' + ICONS.del + '</button>';
+        '<button type="button" class="btn-icon rm-pe" style="color:#e74c3c;">' + safeIcons.del + '</button>';
       div.querySelector('.rm-pe').addEventListener('click', () => div.remove());
       document.getElementById('projEnvList').appendChild(div);
     }
@@ -5174,39 +5293,54 @@ function getAccountsPage() {
     });
 
     document.getElementById('btnBackup').addEventListener('click', async () => {
-      const res = await fetch('/api/accounts/backup', { method: 'POST' });
-      const d = await res.json();
-      alert(d.success ? ('备份成功: ' + d.key) : ('备份失败: ' + d.error));
+      try {
+        const d = await fetchJsonSafe('/api/accounts/backup', { method: 'POST' });
+        alert(d && d.success ? ('备份成功: ' + d.key) : ('备份失败: ' + ((d && d.error) || '未知错误')));
+      } catch (err) {
+        alert('备份失败: ' + err.message);
+      }
     });
 
     document.getElementById('btnShowRestore').addEventListener('click', async () => {
-      const res = await fetch('/api/accounts/backup');
-      const d = await res.json();
-      const sel = document.getElementById('backupSelect');
-      sel.innerHTML = '';
-      if (d.success && Array.isArray(d.backups) && d.backups.length) {
-        d.backups.slice().reverse().forEach(k => {
-          const opt = document.createElement('option');
-          opt.value = k;
-          opt.textContent = k;
-          sel.appendChild(opt);
-        });
-      } else {
-        sel.innerHTML = '<option value="">暂无备份快照</option>';
+      try {
+        const d = await fetchJsonSafe('/api/accounts/backup');
+        const sel = document.getElementById('backupSelect');
+        sel.innerHTML = '';
+        if (d && d.success && Array.isArray(d.backups) && d.backups.length) {
+          d.backups.slice().reverse().forEach(k => {
+            const opt = document.createElement('option');
+            opt.value = k;
+            opt.textContent = k;
+            sel.appendChild(opt);
+          });
+        } else {
+          sel.innerHTML = '<option value="">暂无备份快照</option>';
+        }
+        document.getElementById('restoreModal').classList.add('active');
+      } catch (err) {
+        alert('获取备份列表失败: ' + err.message);
       }
-      document.getElementById('restoreModal').classList.add('active');
     });
 
     document.getElementById('btnCancelRestore').addEventListener('click', () => document.getElementById('restoreModal').classList.remove('active'));
     document.getElementById('btnConfirmRestore').addEventListener('click', async () => {
       const key = document.getElementById('backupSelect').value;
       if (!key) return alert('请选择备份');
-      const res = await fetch('/api/accounts/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
-      const d = await res.json();
-      if (d.success) {
-        document.getElementById('restoreModal').classList.remove('active');
-        alert('恢复成功');
-        loadAccounts();
+      try {
+        const d = await fetchJsonSafe('/api/accounts/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key })
+        });
+        if (d && d.success) {
+          document.getElementById('restoreModal').classList.remove('active');
+          alert('恢复成功');
+          loadAccounts();
+        } else {
+          alert('恢复失败: ' + ((d && d.error) || '未知错误'));
+        }
+      } catch (err) {
+        alert('恢复失败: ' + err.message);
       }
     });
 
@@ -5217,12 +5351,15 @@ function getAccountsPage() {
       if (!f) return;
       try {
         const json = JSON.parse(await f.text());
-        const res = await fetch('/api/accounts/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) });
-        const d = await res.json();
-        alert(d.success ? '导入成功' : '导入失败');
-        if (d.success) loadAccounts();
-      } catch {
-        alert('JSON 文件格式无效');
+        const d = await fetchJsonSafe('/api/accounts/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(json)
+        });
+        alert(d && d.success ? '导入成功' : ('导入失败: ' + ((d && d.error) || '未知错误')));
+        if (d && d.success) loadAccounts();
+      } catch (err) {
+        alert('导入失败: ' + err.message);
       }
       e.target.value = '';
     });
