@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.6.202612141703"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.6.202612141708"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5830,9 +5830,13 @@ function getRecordsPage() {
       return rec.projectName || rec.project || rec.workerName || rec.pageName || rec.name || '-';
     }
 
-    // 条目标签上的服务器：仅取组标识/服务器名称，不显示服务器ID（accountId）
+    // 条目标签上的服务器：去掉括号及括号内 ID（如 (8abc7f5493cdce4bc6f93d7a4037110b)）和独立 32 位哈希 ID
     function getServerTagText(rec) {
-      return String(rec.identifier || rec.server || rec.account || '-');
+      let raw = String(rec.identifier || rec.server || rec.account || '-').trim();
+      raw = raw.replace(/\\s*[（(][^（）()]*[）)]\\s*/g, ' ').trim();
+      if (/^[0-9a-f]{32}$/i.test(raw)) return '-';
+      raw = raw.replace(/\\s*[\\-_/|:]?\\s*[0-9a-f]{32}$/i, '').trim();
+      return raw || '-';
     }
 
     function stringifyFieldValue(val) {
