@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151642"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151658"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2950,16 +2950,24 @@ function getProjectDeployPage() {
         });
 
         document.querySelectorAll('.pdep-srv-cb').forEach(scb => {
-          scb.addEventListener('change', function () {
-            const nodeEl = this.closest('.proj-node');
-            const status = this.dataset.bindStatus;
-            const allInCard = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb[data-bind-status="' + status + '"]'));
-            const cardAllCb = nodeEl.querySelector('.pdep-card-select-all[data-bind-status="' + status + '"]');
-            if (cardAllCb && allInCard.length > 0) {
-              cardAllCb.checked = allInCard.every(c => c.checked);
-            }
-          });
-        });
+		  scb.addEventListener('change', function () {
+			const nodeEl = this.closest('.proj-node');
+			const status = this.dataset.bindStatus;
+			const allInCard = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb[data-bind-status="' + status + '"]'));
+			const cardAllCb = nodeEl.querySelector('.pdep-card-select-all[data-bind-status="' + status + '"]');
+			if (cardAllCb && allInCard.length > 0) {
+			  cardAllCb.checked = allInCard.every(c => c.checked);
+			}
+			// 勾选任意服务器时，自动勾选当前项目复选框，避免漏选项目导致保存为 0 项
+			if (this.checked && nodeEl) {
+			  const projCb = nodeEl.querySelector('.pdep-proj-cb');
+			  if (projCb && !projCb.checked) {
+				projCb.checked = true;
+				syncSectionCheckbox(projCb.dataset.section);
+			  }
+			}
+		  });
+		});
 
         document.querySelectorAll('.pdep-add-kv').forEach(btn => {
           btn.addEventListener('click', function () {
@@ -4358,83 +4366,96 @@ function getAutoDeployPage() {
         return { ...baseProj, kvs, kvBinding: firstKv.binding, kvName: firstKv.name, kvAction: firstKv.action, envs, subdomain, codeUrl };
       }
 
-      document.getElementById('btnSetAutoDeploy').addEventListener('click', async function () {
-        const btn = this;
-        const output = document.getElementById('logOutput');
-        const checkedProjCbs = Array.from(document.querySelectorAll('.pdep-proj-cb:checked'));
+		document.getElementById('btnSetAutoDeploy').addEventListener('click', async function () {
+		  const btn = this;
+		  const output = document.getElementById('logOutput');
+		  const checkedProjCbs = Array.from(document.querySelectorAll('.pdep-proj-cb:checked'));
 
-        const tasks = [];
-        const seenProj = new Set();
+		  if (checkedProjCbs.length === 0) {
+			alert('请先勾选至少一个项目复选框，并在该项目下勾选目标服务器');
+			return;
+		  }
 
-        for (const pcb of checkedProjCbs) {
-          const type = pcb.dataset.type;
-          const projId = pcb.dataset.projId;
-          const key = type + ':' + projId;
-          if (seenProj.has(key)) continue;
-          seenProj.add(key);
+		  const tasks = [];
+		  const seenProj = new Set();
+		  const noServerProjs = [];
 
-          const nodeEl = pcb.closest('.proj-node');
-          const editedProj = readEditedProjectFromNode(nodeEl, type, projId);
-          if (!editedProj) continue;
+		  for (const pcb of checkedProjCbs) {
+			const type = pcb.dataset.type;
+			const projId = pcb.dataset.projId;
+			const key = type + ':' + projId;
+			if (seenProj.has(key)) continue;
+			seenProj.add(key);
 
-          const checkedSrvCbs = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb:checked'));
-          const accIdentifiers = [];
-          const seenAcc = new Set();
-          checkedSrvCbs.forEach(scb => {
-            const accIdx = parseInt(scb.dataset.accIdx);
-            const acc = allAccounts[accIdx];
-            if (!acc || seenAcc.has(acc.identifier)) return;
-            seenAcc.add(acc.identifier);
-            accIdentifiers.push(acc.identifier);
-          });
+			const nodeEl = pcb.closest('.proj-node');
+			const editedProj = readEditedProjectFromNode(nodeEl, type, projId);
+			if (!editedProj) continue;
 
-          if (accIdentifiers.length > 0) {
-            tasks.push({
-              type,
-              projId,
-              projName: editedProj.name,
-              kvs: editedProj.kvs,
-              kvBinding: editedProj.kvBinding,
-              kvName: editedProj.kvName,
-              kvAction: editedProj.kvAction,
-              envs: editedProj.envs,
-              subdomain: editedProj.subdomain,
-              codeUrl: editedProj.codeUrl,
-              accountIdentifiers: accIdentifiers
-            });
-          }
-        }
+			const checkedSrvCbs = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb:checked'));
+			const accIdentifiers = [];
+			const seenAcc = new Set();
+			checkedSrvCbs.forEach(scb => {
+			  const accIdx = parseInt(scb.dataset.accIdx, 10);
+			  const acc = allAccounts[accIdx];
+			  if (!acc || !acc.identifier || seenAcc.has(acc.identifier)) return;
+			  seenAcc.add(acc.identifier);
+			  accIdentifiers.push(acc.identifier);
+			});
 
-        btn.disabled = true;
-        output.value = '正在保存自动部署设置并初始化源码指纹...\\n';
-        output.scrollTop = output.scrollHeight;
+			if (accIdentifiers.length > 0) {
+			  tasks.push({
+				type,
+				projId,
+				projName: editedProj.name,
+				kvs: editedProj.kvs,
+				kvBinding: editedProj.kvBinding,
+				kvName: editedProj.kvName,
+				kvAction: editedProj.kvAction,
+				envs: editedProj.envs,
+				subdomain: editedProj.subdomain,
+				codeUrl: editedProj.codeUrl,
+				accountIdentifiers: accIdentifiers
+			  });
+			} else {
+			  noServerProjs.push(editedProj.name || projId);
+			}
+		  }
 
-        try {
-          const res = await fetch('/api/autodeploy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tasks })
-          });
-          const data = await res.json();
-          if (data.success) {
-            autoConfig.enabled = data.enabled === true;
-            autoConfig.intervalMinutes = data.intervalMinutes || 30;
-            autoConfig.tasks = data.tasks || tasks;
-            renderStatusBanner();
-            renderSections();
-            output.value += (data.logs || []).join('\\n') + '\\n';
-            output.value += '\\n✅ 自动部署规则已保存（共 ' + autoConfig.tasks.length + ' 项）。' +
-              (autoConfig.enabled ? '全局自动部署已开启，将按每 ' + autoConfig.intervalMinutes + ' 分钟侦测源码变更。' : '提示：当前【系统设置 -> 自动部署设置】全局开关处于关闭状态，开启后才会自动执行。') + '\\n';
-          } else {
-            output.value += '[错误] 保存失败: ' + (data.error || '未知错误') + '\\n';
-          }
-        } catch (err) {
-          output.value += '[异常] ' + err.message + '\\n';
-        } finally {
-          output.scrollTop = output.scrollHeight;
-          btn.disabled = false;
-        }
-      });
+		  if (noServerProjs.length > 0) {
+			alert('以下已勾选项目未勾选任何服务器，请至少勾选一台服务器后再保存：\n' + noServerProjs.join('、'));
+			return;
+		  }
+
+		  btn.disabled = true;
+		  output.value = '正在保存自动部署设置并初始化源码指纹...\n';
+		  output.scrollTop = output.scrollHeight;
+
+		  try {
+			const res = await fetch('/api/autodeploy', {
+			  method: 'POST',
+			  headers: { 'Content-Type': 'application/json' },
+			  body: JSON.stringify({ tasks })
+			});
+			const data = await res.json();
+			if (data.success) {
+			  autoConfig.enabled = data.enabled === true;
+			  autoConfig.intervalMinutes = data.intervalMinutes || 30;
+			  autoConfig.tasks = data.tasks || tasks;
+			  renderStatusBanner();
+			  renderSections();
+			  output.value += (data.logs || []).join('\n') + '\n';
+			  output.value += '\n✅ 自动部署规则已保存（共 ' + autoConfig.tasks.length + ' 项）。' +
+				(autoConfig.enabled ? '全局自动部署已开启，将按每 ' + autoConfig.intervalMinutes + ' 分钟侦测源码变更。' : '提示：当前【系统设置 -> 自动部署设置】全局开关处于关闭状态，开启后才会自动执行。') + '\n';
+			} else {
+			  output.value += '[错误] 保存失败: ' + (data.error || '未知错误') + '\n';
+			}
+		  } catch (err) {
+			output.value += '[异常] ' + err.message + '\n';
+		  } finally {
+			output.scrollTop = output.scrollHeight;
+			btn.disabled = false;
+		  }
+		});
 
       document.getElementById('btnRunAutoNow').addEventListener('click', async function () {
         const btn = this;
