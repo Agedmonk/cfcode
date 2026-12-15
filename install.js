@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151608"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151618"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -6921,14 +6921,14 @@ function getAccountsPage() {
 // ==================== 部署记录页面 ====================
 function getRecordsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
-    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
     .filter-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
     .filter-group input { width: 170px; min-width: 130px; padding: 7px 10px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
     .filter-group select { width: 112px; min-width: 96px; padding: 7px 8px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
     .filter-group button { height: 34px; padding: 0 12px; font-size: 12px; white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
 
-    .export-group { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; flex-shrink: 0; }
-    .export-group button { height: 34px; padding: 0 12px; font-size: 12px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
+    .export-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: 14px; }
+    .export-row button { height: 32px; padding: 0 12px; margin: 0; font-size: 12px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
 
     .page-size-bar { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 2px; height: 34px; box-sizing: border-box; flex-shrink: 0; }
     .page-size-btn { height: 28px; line-height: 28px; padding: 0 8px; margin: 0; font-size: 11.5px; background: transparent; color: #475569; border: none; border-radius: 6px; white-space: nowrap; cursor: pointer; transition: 0.15s; box-shadow: none; }
@@ -6942,7 +6942,6 @@ function getRecordsPage() {
       .filter-group select { flex: 0 0 104px; }
       .page-size-bar { width: 100%; justify-content: space-between; overflow-x: auto; }
       .page-size-btn { flex: 1; text-align: center; padding: 0 4px; }
-      .export-group { width: 100%; justify-content: flex-end; gap: 6px; }
     }
 
     .pagination-bar { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid #f1f5f9; }
@@ -7006,11 +7005,11 @@ function getRecordsPage() {
           </div>
           <button type="button" id="btnRefreshRecords" class="btn-primary">🔄 刷新</button>
         </div>
+      </div>
 
-        <div class="export-group">
-          <button type="button" id="btnExportRecordsJson" class="btn-primary" style="background:#8b5cf6;">📤 导出 JSON</button>
-          <button type="button" id="btnExportRecordsXlsx" class="btn-primary" style="background:#10b981;">📊 导出 XLSX</button>
-        </div>
+      <div class="export-row">
+        <button type="button" id="btnExportRecordsJson" class="btn-primary" style="background:#8b5cf6;">📤 导出 JSON</button>
+        <button type="button" id="btnExportRecordsXlsx" class="btn-primary" style="background:#10b981;">📊 导出 XLSX</button>
       </div>
 
       <div id="recordList" class="record-list">
