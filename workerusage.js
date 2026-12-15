@@ -384,43 +384,120 @@ async function fetchPagesProjectsUsage(userId, apiKey, aliasMap = {}) {
     else debugErrors.push("Pages 聚合用量查询失败");
   }
 
+  // 先汇总所有原始统计维度，避免同一标识分散在多条 GraphQL 记录中。
   const usageMap = new Map();
   for (const row of pagesData) {
     const rawName = row?.dimensions?.projectName || row?.dimensions?.scriptName;
-    if (rawName) usageMap.set(String(rawName), (usageMap.get(String(rawName)) || 0) + (row?.sum?.requests || 0));
+    if (!rawName) continue;
+    const key = String(rawName).trim();
+    if (!key) continue;
+    usageMap.set(key, (usageMap.get(key) || 0) + Number(row?.sum?.requests || 0));
+  }
+
+  // 统一处理 Pages 项目名、slug、ID 以及 Cloudflare 自动生成的
+  // pages-worker--{内部标识}-production/preview 等脚本名。
+  const normalizePagesKey = (value) => {
+    let key = String(value || '').trim().toLowerCase();
+    if (!key) return '';
+    key = key.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    key = key.replace(/\.pages\.dev$/, '');
+    key = key.replace(/^pages-worker--/, '');
+    key = key.replace(/-(production|preview)$/, '');
+    return key;
+  };
+
+  const projectIndex = new Map();
+  const addProjectKey = (key, projectIndexValue) => {
+    const normalized = normalizePagesKey(key);
+    if (!normalized) return;
+    // 同一 key 如果意外对应多个项目，不覆盖第一个，避免错误归属。
+    if (!projectIndex.has(normalized)) projectIndex.set(normalized, projectIndexValue);
+  };
+
+  const projectStates = pagesList.map(project => ({
+    project,
+    count: 0,
+    rawNames: [],
+    matchedKeys: new Set()
+  }));
+
+  for (const state of projectStates) {
+    const project = state.project;
+    const keys = [
+      project.productionScriptName,
+      project.previewScriptName,
+      project.name,
+      project.slug,
+      project.id,
+      project.subdomain
+    ];
+    for (const key of keys) addProjectKey(key, state);
+  }
+
+  // 对每一条用量维度独立匹配，而不是只检查某个固定 ID。
+  const unmatchedUsage = [];
+  for (const [rawName, count] of usageMap) {
+    const normalized = normalizePagesKey(rawName);
+    const state = projectIndex.get(normalized);
+    if (state) {
+      state.count += count;
+      state.rawNames.push(rawName);
+      state.matchedKeys.add(rawName);
+    } else {
+      unmatchedUsage.push([rawName, count]);
+    }
   }
 
   const details = [];
-  const displaySeen = new Set();
+  const matchedUsageKeys = new Set();
+  for (const state of projectStates) {
+    const project = state.project;
+    const rawNames = state.rawNames;
+    rawNames.forEach(name => matchedUsageKeys.add(name));
 
-  for (const project of pagesList) {
-    const candidates = [String(project.name), String(project.slug), String(project.id)];
-    let count = 0, matchedRaw = candidates[0];
-    for (const candidate of candidates) {
-      if (usageMap.has(candidate)) { count = usageMap.get(candidate); matchedRaw = candidate; break; }
-    }
-    const displayName = resolveProjectName(project.name, { [project.id]: project.name, [project.slug]: project.name, [project.name]: project.name }, aliasMap);
-    if (!displaySeen.has(displayName)) {
-      displaySeen.add(displayName);
-      details.push({ rawName: matchedRaw, name: displayName, count });
-    }
+    // 兼容旧版别名配置：优先使用实际统计标识的别名，其次使用项目名称别名。
+    const aliasKey = rawNames.find(name => aliasMap && aliasMap[name]) || project.name;
+    const aliasName = aliasMap && aliasMap[aliasKey] ? aliasMap[aliasKey] : project.name;
+    const domainValue = String(project.subdomain || '').trim();
+    const cleanDomain = domainValue
+      ? domainValue.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+      : '';
+    const domain = cleanDomain
+      ? (cleanDomain.toLowerCase().endsWith('.pages.dev') ? cleanDomain : `${cleanDomain}.pages.dev`)
+      : '';
+
+    // 域名显示在原有项目名称文本中，不新增或改变页面布局元素。
+    const displayName = domain ? `${aliasName} (${domain})` : aliasName;
+    details.push({
+      rawName: rawNames[0] || project.productionScriptName || project.previewScriptName || project.name,
+      name: displayName,
+      count: state.count,
+      domain
+    });
   }
 
-  for (const [rawName, count] of usageMap) {
-    if (count > 0) {
-      const displayName = resolveProjectName(rawName, {}, aliasMap);
-      if (!displaySeen.has(displayName)) {
-        displaySeen.add(displayName);
-        details.push({ rawName, name: displayName, count });
-      }
-    }
+  // 未能关联到项目列表的统计记录仍保留，绝不丢弃请求量。
+  for (const [rawName, count] of unmatchedUsage) {
+    if (matchedUsageKeys.has(rawName)) continue;
+    const displayName = resolveProjectName(rawName, {}, aliasMap);
+    details.push({ rawName, name: displayName, count, domain: '' });
   }
 
-  details.sort((a, b) => b.count - a.count);
-  const totalCount = details.reduce((sum, d) => sum + d.count, 0);
-  if (totalCount > 0 && details.length === 0) debugErrors.push("检测到 Pages 用量，但无法获取项目列表");
+  // 以原始统计维度为准去重；已归入项目的维度不会再作为孤立记录重复出现。
+  const uniqueDetails = [];
+  const seen = new Set();
+  for (const item of details) {
+    const key = String(item.rawName || item.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueDetails.push(item);
+  }
 
-  return { count: totalCount, details, debugInfo: debugErrors.join(" | ") };
+  uniqueDetails.sort((a, b) => b.count - a.count);
+  const totalCount = uniqueDetails.reduce((sum, item) => sum + item.count, 0);
+  if (totalCount > 0 && pagesList.length === 0) debugErrors.push("检测到 Pages 用量，但无法获取项目列表");
+
+  return { count: totalCount, details: uniqueDetails, debugInfo: debugErrors.join(" | ") };
 }
 
 async function fetchPagesList(accountId, apiToken) {
@@ -441,7 +518,10 @@ async function fetchPagesList(accountId, apiToken) {
   return all.map(p => ({
     id: String(p.id || p.project_id || p.uid || p.name || p.slug || ''),
     name: String(p.name || p.project_name || p.slug || p.id || ''),
-    slug: String(p.slug || p.name || p.id || '')
+    slug: String(p.slug || p.name || p.id || ''),
+    productionScriptName: String(p.production_script_name || ''),
+    previewScriptName: String(p.preview_script_name || ''),
+    subdomain: String(p.subdomain || '')
   })).filter(x => x.id && x.name);
 }
 
