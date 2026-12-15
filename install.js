@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612160025"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612160033"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7001,7 +7001,7 @@ function getAccountsPage() {
 // ==================== 部署记录页面 ====================
 function getRecordsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
-.toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; margin-bottom: 14px; width: 100%; }
+    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; margin-bottom: 14px; width: 100%; }
     .filter-group { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; flex: 1; min-width: 0; }
     .filter-group input#recSearchInput { flex: 0 0 25%; width: 25%; min-width: 140px; padding: 7px 10px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
     .filter-group select#recStatusFilter { width: 112px; min-width: 96px; flex-shrink: 0; padding: 7px 8px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
@@ -7017,16 +7017,20 @@ function getRecordsPage() {
 
     @media (max-width: 1024px) {
       .toolbar-row { flex-wrap: wrap; gap: 8px; }
-      .filter-group { flex-wrap: nowrap; gap: 6px; width: 100%; flex: none; }
+
+      /* 第 1 行：导出按钮 */
+      .export-group { order: 1; width: 100%; margin-left: 0; justify-content: flex-end; }
+      .export-group button { flex: 1; }
+
+      /* 第 2 行：搜索栏 + 状态筛选 + 刷新 */
+      .filter-group { order: 2; flex-wrap: nowrap; gap: 6px; width: 100%; flex: none; }
       .filter-group input#recSearchInput { flex: 1 1 auto; width: auto; min-width: 0; }
       .filter-group select#recStatusFilter { width: 96px; min-width: 88px; }
       .filter-group button#btnRefreshRecords { padding: 0 10px; }
 
-      .page-size-bar { width: 100%; display: flex; justify-content: space-between; overflow-x: visible; height: 34px; }
+      /* 第 3 行：每页显示条数按钮 */
+      .page-size-bar { order: 3; width: 100%; display: flex; justify-content: space-between; overflow-x: visible; height: 34px; }
       .page-size-btn { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 11.5px; text-align: center; }
-
-      .export-group { width: 100%; margin-left: 0; justify-content: flex-end; }
-      .export-group button { flex: 1; }
     }
 
     .pagination-bar { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid #f1f5f9; }
