@@ -6988,6 +6988,11 @@ function getRecordsPage() {
       ${renderPageHeader("📜 部署记录")}
 
       <div class="toolbar-row">
+		<div class="export-row">
+		  <button type="button" id="btnExportRecordsJson" class="btn-primary" style="background:#8b5cf6;">📤 导出 JSON</button>
+		  <button type="button" id="btnExportRecordsXlsx" class="btn-primary" style="background:#10b981;">📊 导出 XLSX</button>
+		</div>
+	  
         <div class="filter-group">
           <input type="text" id="recSearchInput" placeholder="搜索项目/服务器/方式...">
           <select id="recStatusFilter">
@@ -7007,10 +7012,7 @@ function getRecordsPage() {
         </div>
       </div>
 
-      <div class="export-row">
-        <button type="button" id="btnExportRecordsJson" class="btn-primary" style="background:#8b5cf6;">📤 导出 JSON</button>
-        <button type="button" id="btnExportRecordsXlsx" class="btn-primary" style="background:#10b981;">📊 导出 XLSX</button>
-      </div>
+      
 
       <div id="recordList" class="record-list">
         <div style="text-align:center; color:#94a3b8; font-size:13px; padding:20px 0;">正在加载部署记录...</div>
