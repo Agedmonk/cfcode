@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151729"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612152303"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -375,25 +375,30 @@ async function handleSaveAutoDeployRules(request, env) {
       accountIdentifiers: Array.from(new Set(Array.isArray(t.accountIdentifiers) ? t.accountIdentifiers.filter(Boolean) : []))
     })).filter(t => t.projId && t.accountIdentifiers.length > 0);
 
-    // 为新加入的任务初始化当前源码指纹作为基线，避免首次保存后立即误判为变更
-    const nextHashes = { ...(autoData.hashes || {}) };
+    const nextHashes = {};
     const initLogs = [];
-    for (const task of cleanedTasks) {
-      const projList = task.type === "worker" ? stored.workerProjects : stored.pageProjects;
-      const latestProj = projList.find(p => p.id === task.projId) || {};
-      const rawSrc = task.codeUrl || latestProj.codeUrl || (task.type === "worker" ? DEFAULT_WORKER_CODE_URL : DEFAULT_PAGES_ZIP_URL);
-      const resolvedUrl = processSourceUrl(rawSrc === "default" ? (task.type === "worker" ? DEFAULT_WORKER_CODE_URL : DEFAULT_PAGES_ZIP_URL) : rawSrc, prefix);
-      const fpKey = `${task.type}:${task.projId}:${resolvedUrl}`;
-      if (!nextHashes[fpKey]) {
-        try {
-          const fp = await computeSourceFingerprint(task.type, resolvedUrl);
-          nextHashes[fpKey] = fp;
-          initLogs.push(`[基线已记录] ${task.projName} (${resolvedUrl}) -> ${fp.slice(0, 12)}...`);
-        } catch (err) {
-          initLogs.push(`[警告] ${task.projName} 初次获取指纹失败，将在下次侦测时重试: ${err.message}`);
+
+    if (cleanedTasks.length === 0) {
+      initLogs.push("[已清空] 当前未勾选任何自动部署项目与服务器，已移除全部自动部署规则与指纹基线。");
+    } else {
+      for (const task of cleanedTasks) {
+        const projList = task.type === "worker" ? stored.workerProjects : stored.pageProjects;
+        const latestProj = projList.find(p => p.id === task.projId) || {};
+        const rawSrc = task.codeUrl || latestProj.codeUrl || (task.type === "worker" ? DEFAULT_WORKER_CODE_URL : DEFAULT_PAGES_ZIP_URL);
+        const resolvedUrl = processSourceUrl(rawSrc === "default" ? (task.type === "worker" ? DEFAULT_WORKER_CODE_URL : DEFAULT_PAGES_ZIP_URL) : rawSrc, prefix);
+        const fpKey = `${task.type}:${task.projId}:${resolvedUrl}`;
+        if (autoData.hashes && autoData.hashes[fpKey]) {
+          nextHashes[fpKey] = autoData.hashes[fpKey];
+          initLogs.push(`[已存在基线] ${task.projName} -> ${nextHashes[fpKey].slice(0, 12)}...`);
+        } else {
+          try {
+            const fp = await computeSourceFingerprint(task.type, resolvedUrl);
+            nextHashes[fpKey] = fp;
+            initLogs.push(`[基线已记录] ${task.projName} (${resolvedUrl}) -> ${fp.slice(0, 12)}...`);
+          } catch (err) {
+            initLogs.push(`[警告] ${task.projName} 初次获取指纹失败，将在下次侦测时重试: ${err.message}`);
+          }
         }
-      } else {
-        initLogs.push(`[已存在基线] ${task.projName} -> ${nextHashes[fpKey].slice(0, 12)}...`);
       }
     }
 
@@ -403,6 +408,7 @@ async function handleSaveAutoDeployRules(request, env) {
 
     return new Response(JSON.stringify({
       success: true,
+      clearedAll: cleanedTasks.length === 0,
       tasks: cleanedTasks,
       logs: initLogs,
       enabled: autoData.enabled,
@@ -4556,7 +4562,9 @@ function getAutoDeployPage() {
         }
 
         btn.disabled = true;
-        output.value = '正在保存自动部署设置并初始化源码指纹...\\n';
+        output.value = tasks.length === 0
+          ? '正在清空所有自动部署规则...\n'
+          : '正在保存自动部署设置并初始化源码指纹...\n';
         output.scrollTop = output.scrollHeight;
 
         try {
@@ -4569,23 +4577,27 @@ function getAutoDeployPage() {
           if (data.success) {
             autoConfig.enabled = data.enabled === true;
             autoConfig.intervalMinutes = data.intervalMinutes || 30;
-            autoConfig.tasks = data.tasks || tasks;
+            autoConfig.tasks = Array.isArray(data.tasks) ? data.tasks : tasks;
             renderStatusBanner();
             renderSections();
-            output.value += (data.logs || []).join('\\n') + '\\n';
-            output.value += '\\n✅ 自动部署规则已保存（共 ' + autoConfig.tasks.length + ' 项）。' +
-              (autoConfig.enabled ? '全局自动部署已开启，将按每 ' + autoConfig.intervalMinutes + ' 分钟侦测源码变更。' : '提示：当前【系统设置 -> 自动部署设置】全局开关处于关闭状态，开启后才会自动执行。') + '\\n';
+            output.value += (data.logs || []).join('\n') + '\n';
+            if (autoConfig.tasks.length === 0) {
+              output.value += '\n✅ 已保存为空列表（共 0 项自动部署规则），所有项目均已取消自动部署。\n';
+            } else {
+              output.value += '\n✅ 自动部署规则已保存（共 ' + autoConfig.tasks.length + ' 项）。' +
+                (autoConfig.enabled ? '全局自动部署已开启，将按每 ' + autoConfig.intervalMinutes + ' 分钟侦测源码变更。' : '提示：当前【系统设置 -> 自动部署设置】全局开关处于关闭状态，开启后才会自动执行。') + '\n';
+            }
           } else {
-            output.value += '[错误] 保存失败: ' + (data.error || '未知错误') + '\\n';
+            output.value += '[错误] 保存失败: ' + (data.error || '未知错误') + '\n';
           }
         } catch (err) {
-          output.value += '[异常] ' + err.message + '\\n';
+          output.value += '[异常] ' + err.message + '\n';
         } finally {
           output.scrollTop = output.scrollHeight;
           btn.disabled = false;
         }
       });
-
+      
       document.getElementById('btnRunAutoNow').addEventListener('click', async function () {
         const btn = this;
         const output = document.getElementById('logOutput');
