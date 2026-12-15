@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612152356"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612160002"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -6959,7 +6959,7 @@ function getAccountsPage() {
       function resetClearButton() {
         armed = false;
         clearBtn.classList.remove('confirm-danger');
-        clearBtn.textContent = '🗑️ 清除全部计划';
+        clearBtn.textContent = '🗑️ 清空计划';
         if (resetTimer) {
           clearTimeout(resetTimer);
           resetTimer = null;
@@ -6971,7 +6971,7 @@ function getAccountsPage() {
         if (!armed) {
           armed = true;
           clearBtn.classList.add('confirm-danger');
-          clearBtn.textContent = '确认清空';
+          clearBtn.textContent = '🗑 确认清空';
           resetTimer = setTimeout(resetClearButton, 5000);
           return;
         }
