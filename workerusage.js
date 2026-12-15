@@ -503,17 +503,35 @@ async function fetchPagesProjectsUsage(userId, apiKey, aliasMap = {}) {
 async function fetchPagesList(accountId, apiToken) {
   const headers = { 'Authorization': `Bearer ${apiToken}`, 'Content-Type': 'application/json' };
   let page = 1;
+  const perPage = 10; // Cloudflare Pages API 的 per_page 最大值为 10，超过会返回 HTTP 400。
   const all = [];
   while (true) {
     try {
-      const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects?per_page=50&page=${page}`, { headers });
-      if (!res.ok) break;
+      const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects?per_page=${perPage}&page=${page}`, { headers });
+      if (!res.ok) {
+        console.error(`获取 Cloudflare Pages 项目列表失败：HTTP ${res.status}`, await res.text().catch(() => ''));
+        break;
+      }
       const data = await res.json();
-      all.push(...(data.result || []));
+      if (data.success === false) {
+        console.error('获取 Cloudflare Pages 项目列表失败：', data.errors || data.messages || data);
+        break;
+      }
+      const projects = Array.isArray(data.result) ? data.result : [];
+      all.push(...projects);
       const info = data.result_info;
-      if (info && info.page < info.total_pages) page++;
-      else break;
-    } catch (e) { break; }
+      if (info && Number(info.page) < Number(info.total_pages)) {
+        page++;
+      } else if (projects.length === perPage) {
+        // 兼容响应未返回 result_info 的情况，继续读取下一页。
+        page++;
+      } else {
+        break;
+      }
+    } catch (e) {
+      console.error('获取 Cloudflare Pages 项目列表时发生异常：', e);
+      break;
+    }
   }
   return all.map(p => ({
     id: String(p.id || p.project_id || p.uid || p.name || p.slug || ''),
