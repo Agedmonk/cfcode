@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612152346"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612152349"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4655,53 +4655,6 @@ function getAutoDeployPage() {
 }
 
 
-// ==================== 系统设置页面（原“账户管理”） ====================
-
-與 Gemini 對話
-在系统设置，自动部署卡片内，增加“清除全部计划”深黄色按钮，点击后变成警示红色，文字变为“确认清除”。再次点击后，清除自动部署页面所“设置自动部署”按钮所作出的部署计划。
-
-请将修改的代码函数输出给我。
-
-已为你完成修改：在 系统设置 → 自动部署设置 卡片中新增了“清除全部计划”按钮，并实现了首次点击变警示红并显示“确认清除”、再次点击清空自动部署计划的二次确认交互。   
-Cloudflare自动部署.js
-
-修改说明
-后端接口：新增 DELETE /api/autodeploy 路由与 handleClearAutoDeployRules(env) 函数，清空 KV 中 auto_deploy_config 下的 tasks 部署计划（同时保留原有开关与侦测频率设置）。
-
-前端交互：在 getAccountsPage() 的自动部署设置卡片中添加深黄色按钮（#d97706），首次点击切换为红色警示态（#ef4444，文案变为 ⚠️ 确认清除），若在一段时间内未再次点击会自动恢复原状态，防止误触。
-
-
-Cloudflare自动部署.js
-修改后的代码函数
-1. fetch 路由与 handleClearAutoDeployRules
-JavaScript
-    // 自动部署设置与规则 API
-    if (path === "/api/autodeploy") {
-      if (request.method === "GET") return handleGetAutoDeploy(env);
-      if (request.method === "POST") return handleSaveAutoDeployRules(request, env);
-      if (request.method === "DELETE") return handleClearAutoDeployRules(env);
-    }
-JavaScript
-async function handleClearAutoDeployRules(env) {
-  try {
-    const autoData = await getAutoDeployData(env);
-    autoData.tasks = [];
-    await saveAutoDeployData(env, autoData);
-    return new Response(JSON.stringify({
-      success: true,
-      tasks: [],
-      enabled: autoData.enabled,
-      intervalMinutes: autoData.intervalMinutes
-    }), { headers: { "Content-Type": "application/json" } });
-  } catch (e) {
-    return new Response(JSON.stringify({ success: false, error: e.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" }
-    });
-  }
-}
-2. getAccountsPage()
-JavaScript
 // ==================== 系统设置页面（原“账户管理”） ====================
 function getAccountsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${GLOBAL_STYLE}
