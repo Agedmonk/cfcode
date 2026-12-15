@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151708"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151725"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -3958,681 +3958,433 @@ function getSingleDeployPage() {
 }
 
 // ==================== 自动部署页面（/autodeploy） ====================
-function getAutoDeployPage() {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>自动部署 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
-    .status-banner {
-      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-      padding: 12px 14px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; margin-bottom: 14px; font-size: 12.5px; color: #334155;
-    }
-    .status-pill-on { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
-    .status-pill-off { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+function getAutoDeployPage(projects = [], accounts = [], autoConfig = { tasks: [], logs: [] }) {
+  const safeProjects = Array.isArray(projects) ? projects : [];
+  const safeAccounts = Array.isArray(accounts) ? accounts : [];
+  const tasks = Array.isArray(autoConfig?.tasks) ? autoConfig.tasks : [];
+  const logs = Array.isArray(autoConfig?.logs) ? autoConfig.logs : [];
 
-    .group-section { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; background: #fff; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
-    .group-header {
-      background: #fafbfc; padding: 12px 16px; cursor: pointer;
-      display: flex; justify-content: space-between; align-items: center;
-      user-select: none; transition: 0.2s;
-    }
-    .group-header:hover { background: #f1f2f6; }
-    .group-header-left { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; color: #1e293b; flex-wrap: wrap; }
-    .group-badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-weight: 500; }
-    .group-badge.all-badge { background: #eff6ff; color: #1d4ed8; border-color: #dbeafe; }
+  // 构建已启用自动部署的映射表: projectId -> Set(accountId)
+  const activeTaskMap = new Map();
+  tasks.forEach(t => {
+    if (!t || !t.accountId) return;
+    const pid = String(t.projectId || t.name || '');
+    if (!pid) return;
+    if (!activeTaskMap.has(pid)) activeTaskMap.set(pid, new Set());
+    activeTaskMap.get(pid).add(String(t.accountId));
+  });
 
-    .group-body { display: none; padding: 12px 14px; border-top: 1px solid var(--border); background: #fcfcfd; }
-    .group-body.active { display: block; }
+  // 按分组归类项目
+  const groups = {};
+  safeProjects.forEach(p => {
+    const grp = (p.group && String(p.group).trim()) ? String(p.group).trim() : '默认分组';
+    if (!groups[grp]) groups[grp] = [];
+    groups[grp].push(p);
+  });
 
-    .proj-node { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; background: #fff; overflow: hidden; }
-    .proj-node:last-child { margin-bottom: 0; }
-    .proj-node-header {
-      padding: 10px 14px; background: #fff; cursor: pointer;
-      display: flex; justify-content: space-between; align-items: center;
-      user-select: none; transition: 0.2s; gap: 8px;
-    }
-    .proj-node-header:hover { background: #f8fafc; }
-    .proj-node-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; flex-wrap: wrap; }
-    .proj-name-title { font-size: 13.5px; font-weight: 600; color: #1e293b; }
-    .type-pill { font-size: 11px; padding: 1px 7px; border-radius: 4px; font-weight: 500; }
-    .type-pill.w { background: #fff7ed; color: #c2410c; border: 1px solid #ffedd5; }
-    .type-pill.p { background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe; }
-    .auto-active-tag { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; font-weight: 600; }
-    .meta-hint { font-size: 11.5px; color: #64748b; }
+  const groupNames = Object.keys(groups);
+  const activeProjectCount = activeTaskMap.size;
 
-    .proj-node-body { display: none; padding: 12px; border-top: 1px solid #e2e8f0; background: #f8fafc; }
-    .proj-node-body.active { display: block; }
+  // 渲染单个项目卡片
+  const renderProjectCard = (proj) => {
+    const pid = String(proj.id || proj.name || '');
+    const projName = proj.name || '未命名项目';
+    const deployType = proj.type || 'worker';
+    const sourceUrl = proj.sourceUrl || proj.codeUrl || '';
+    const savedSubdomain = proj.subdomain || '';
+    const activeAccSet = activeTaskMap.get(pid) || new Set();
+    const isAutoActive = activeAccSet.size > 0;
 
-    .three-cards-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-    .detail-subcard {
-      background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
-      padding: 12px; display: flex; flex-direction: column; min-width: 0;
-    }
-    .detail-subcard-title {
-      font-size: 13px; font-weight: 600; color: #1e293b;
-      padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid #f1f5f9;
-      display: flex; justify-content: space-between; align-items: center;
-    }
-    .mini-label { display: block; font-size: 11.5px; font-weight: 500; color: #475569; margin-bottom: 4px; }
-    .mini-input, .mini-select {
-      padding: 6px 8px !important; font-size: 12px !important; border-radius: 5px !important;
-    }
-    .mini-row { display: flex; gap: 4px; align-items: center; margin-bottom: 6px; }
-    .mini-add-btn {
-      background: #e2e8f0; color: #475569; padding: 4px 9px; font-size: 11.5px;
-      border-radius: 5px; margin-top: 2px;
-    }
-    .mini-add-btn:hover { background: #cbd5e1; }
-    .mini-save-btn {
-      background: #10b981; color: #fff; padding: 6px 12px; font-size: 12px;
-      border-radius: 6px; width: 100%; margin-top: 8px;
-    }
-    .mini-save-btn:hover { background: #059669; }
+    // 找出已保存任务中的子域名（优先使用任务中配置的）
+    const matchedTask = tasks.find(t => String(t.projectId || t.name || '') === pid);
+    const displaySubdomain = (matchedTask && matchedTask.subdomain !== undefined)
+      ? matchedTask.subdomain
+      : savedSubdomain;
 
-    .srv-check-list { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-    .srv-check-item {
-      display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px;
-      border: 1px solid #eaedf1; border-radius: 6px; background: #fafbfc;
-      font-size: 12px; color: #334155; cursor: pointer; transition: 0.15s;
-    }
-    .srv-check-item:hover { border-color: var(--primary); background: #fff; }
-    .srv-hidden-flag { font-size: 10.5px; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; padding: 1px 5px; border-radius: 4px; }
-    .srv-sub-line { font-size: 11px; color: #94a3b8; margin-top: 2px; word-break: break-all; }
-
-    .btn-row-auto { display: flex; gap: 10px; margin-top: 15px; flex-wrap: wrap; }
-    .deploy-btn { flex: 2; min-width: 200px; padding: 12px; font-size: 15px; }
-    .run-now-btn { flex: 1; min-width: 160px; padding: 12px; font-size: 14px; background: #3b82f6; color: #fff; }
-    .run-now-btn:hover { background: #2563eb; transform: translateY(-1px); }
-
-    @media (max-width: 860px) {
-      .three-cards-grid { grid-template-columns: 1fr; }
-    }
-  </style></head><body>
-  <div class="container">
-    <div class="card">
-      ${renderPageHeader("⚡ 自动部署")}
-
-      <div id="autoStatusBanner" class="status-banner">
-        <div>正在加载自动部署状态...</div>
-      </div>
-
-      <div id="projectGroupsContainer"></div>
-
-      <div class="btn-row-auto">
-        <button id="btnSetAutoDeploy" class="btn-primary deploy-btn">⚙️ 设置自动部署</button>
-        <button id="btnRunAutoNow" type="button" class="run-now-btn">🔍 立即侦测一次</button>
-      </div>
-
-      <div style="margin-top: 15px;">
-        <label style="display:block; font-size:13px; font-weight:500; margin-bottom:6px; color:#475569;">自动部署日志</label>
-        <textarea id="logOutput" readonly placeholder="设置自动部署与侦测执行日志将在此输出..."></textarea>
-      </div>
-
-      ${renderNavAndFooter("autodeploy")}
-    </div>
-  </div>
-
-  ${renderCommonModals()}
-
-  <script>
-    ${GLOBAL_SCRIPT}
-    (function () {
-      let allAccounts = [];
-      let allWorkerProjects = [];
-      let allPageProjects = [];
-      let allProjectGroups = [];
-      let autoConfig = { enabled: false, intervalMinutes: 30, lastCheckTimeStr: '', tasks: [] };
-      const expandedGroups = new Set();
-      const autoCheckedOnExpandGroups = new Set();
-      const expandedProjectNodes = new Set();
-
-      function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text == null ? '' : String(text);
-        return div.innerHTML;
-      }
-
-      function renderStatusBanner() {
-        const banner = document.getElementById('autoStatusBanner');
-        const pill = autoConfig.enabled
-          ? '<span class="status-pill-on">● 全局自动部署：已开启</span>'
-          : '<span class="status-pill-off">○ 全局自动部署：已关闭</span>';
-        const freqText = '侦测频率：<b>' + (autoConfig.intervalMinutes || 30) + '</b> 分钟';
-        const savedCount = '已配置规则：<b>' + ((autoConfig.tasks || []).length) + '</b> 项';
-        const lastCheck = autoConfig.lastCheckTimeStr ? ('上次侦测：' + escapeHtml(autoConfig.lastCheckTimeStr)) : '尚未执行过侦测';
-        banner.innerHTML =
-          '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' + pill + '<span>' + freqText + '</span><span>' + savedCount + '</span></div>' +
-          '<div style="color:#64748b; font-size:12px;">' + lastCheck + '</div>';
-      }
-
-      function getSavedTaskForProject(type, projId) {
-        return (autoConfig.tasks || []).find(t => t.type === type && t.projId === projId) || null;
-      }
-
-      function extractProjectKvs(proj) {
-        if (Array.isArray(proj.kvs) && proj.kvs.length > 0) {
-          return proj.kvs.filter(k => k && (k.name || k.binding)).map(k => ({
-            binding: String(k.binding || '').trim(),
-            name: String(k.name || '').trim(),
-            action: k.action === 'clear' ? 'clear' : 'keep'
-          }));
-        }
-        if ((proj.kvName && proj.kvName.trim()) || (proj.kvBinding && proj.kvBinding.trim())) {
-          return [{
-            binding: String(proj.kvBinding || '').trim(),
-            name: String(proj.kvName || '').trim(),
-            action: proj.kvAction === 'clear' ? 'clear' : 'keep'
-          }];
-        }
-        return [];
-      }
-
-      function getUsedDomainsForAccount(acc) {
-        if (!acc) return [];
-        const allDomObjs = Array.isArray(acc.customDomains) ? acc.customDomains : [];
-        const visibleSet = new Set(allDomObjs.filter(d => d && d.show === true && d.domain).map(d => d.domain.trim().toLowerCase()));
-        const selected = Array.isArray(acc.selectedDomains) ? acc.selectedDomains : [];
-        const used = selected.map(s => String(s || '').trim().toLowerCase()).filter(d => d && visibleSet.has(d));
-        if (used.length > 0) return Array.from(new Set(used));
-        if (acc.domain) return Array.from(new Set(String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean)));
-        return [];
-      }
-
-      function isAccountBoundToProject(acc, type, projId) {
-        if (!acc) return false;
-        if (type === 'worker') return Array.isArray(acc.attachedWorkers) && acc.attachedWorkers.includes(projId);
-        return Array.isArray(acc.attachedPages) && acc.attachedPages.includes(projId);
-      }
-
-      function getShownEntries() {
-        const entries = [];
-        allWorkerProjects.forEach(w => { if (w && w.show !== false) entries.push({ type: 'worker', proj: w }); });
-        allPageProjects.forEach(p => { if (p && p.show !== false) entries.push({ type: 'page', proj: p }); });
-        return entries;
-      }
-
-      function buildSections() {
-        const shownEntries = getShownEntries();
-        const shownMap = new Map();
-        shownEntries.forEach(e => shownMap.set(e.type + ':' + e.proj.id, e));
-
-        const sections = [];
-        (allProjectGroups || []).forEach(grp => {
-          const items = [];
-          (grp.workerIds || []).forEach(id => { const found = shownMap.get('worker:' + id); if (found) items.push(found); });
-          (grp.pageIds || []).forEach(id => { const found = shownMap.get('page:' + id); if (found) items.push(found); });
-          if (items.length > 0) {
-            sections.push({ key: 'grp:' + grp.id, title: '📦 ' + (grp.name || '未命名分组'), isAll: false, items });
-          }
-        });
-
-        sections.push({ key: 'all_projects', title: '🗂️ 全部项目', isAll: true, items: shownEntries });
-        return sections;
-      }
-
-      function renderServerCheckboxItem(acc, accIdx, sectionKey, type, projId, bindStatus, isChecked) {
-        const isHidden = acc.show === false;
-        const usedDoms = getUsedDomainsForAccount(acc);
-        const infoParts = [];
-        if (acc.description) infoParts.push(acc.description);
-        if (usedDoms.length > 0) infoParts.push('域名: ' + usedDoms.join(', '));
-        infoParts.push('CF域名: ' + (acc.cfDomain === true ? '开启' : '关闭'));
-
-        return '<label class="srv-check-item">' +
-          '<input type="checkbox" class="pdep-srv-cb" ' + (isChecked ? 'checked ' : '') +
-            'data-section="' + escapeHtml(sectionKey) + '" ' +
-            'data-type="' + type + '" ' +
-            'data-proj-id="' + escapeHtml(projId) + '" ' +
-            'data-bind-status="' + bindStatus + '" ' +
-            'data-acc-idx="' + accIdx + '">' +
-          '<div style="min-width:0; flex:1;">' +
-            '<div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">' +
-              '<strong style="color:#1e293b;">' + escapeHtml(acc.identifier) + '</strong>' +
-              (isHidden ? '<span class="srv-hidden-flag">隐藏</span>' : '') +
-            '</div>' +
-            '<div class="srv-sub-line">' + escapeHtml(infoParts.join(' · ')) + '</div>' +
-          '</div>' +
-        '</label>';
-      }
-
-      function renderProjectNode(section, entry) {
-        const { type, proj } = entry;
-        const uniqueId = section.key + '__' + type + ':' + proj.id;
-        const isNodeOpen = expandedProjectNodes.has(uniqueId);
-        const savedTask = getSavedTaskForProject(type, proj.id);
-        const isAutoEnabled = !!savedTask;
-
-        const kvList = (savedTask && Array.isArray(savedTask.kvs) && savedTask.kvs.length > 0)
-          ? savedTask.kvs
-          : extractProjectKvs(proj);
-        const envList = (savedTask && Array.isArray(savedTask.envs) && savedTask.envs.length > 0)
-          ? savedTask.envs
-          : (Array.isArray(proj.envs) ? proj.envs.filter(e => e && e.name) : []);
-        const subVal = savedTask ? (savedTask.subdomain || '') : (proj.subdomain || '');
-        const srcVal = savedTask ? (savedTask.codeUrl || '') : (proj.codeUrl || '');
-
-        const boundAccs = [];
-        const unboundAccs = [];
-        allAccounts.forEach((acc, idx) => {
-          if (isAccountBoundToProject(acc, type, proj.id)) boundAccs.push({ acc, idx });
-          else unboundAccs.push({ acc, idx });
-        });
-
-        const kvRowsHtml = (kvList.length > 0 ? kvList : [{ binding: '', name: '', action: 'keep' }]).map(k =>
-          '<div class="mini-row pdep-kv-row">' +
-            '<input type="text" class="mini-input pdep-kv-bind" placeholder="KV变量(如KV)" value="' + escapeHtml(k.binding) + '" style="flex:2;">' +
-            '<input type="text" class="mini-input pdep-kv-repo" placeholder="KV仓库名" value="' + escapeHtml(k.name) + '" style="flex:2.5;">' +
-            '<select class="mini-select pdep-kv-act" style="flex:1; padding:6px 4px !important;">' +
-              '<option value="keep"' + (k.action === 'keep' ? ' selected' : '') + '>保留</option>' +
-              '<option value="clear"' + (k.action === 'clear' ? ' selected' : '') + '>清空</option>' +
-            '</select>' +
-            '<button type="button" class="btn-icon pdep-rm-row" style="color:#ef4444; padding:4px;" title="删除">✖</button>' +
-          '</div>'
-        ).join('');
-
-        const envRowsHtml = envList.map(e =>
-          '<div class="mini-row pdep-env-row">' +
-            '<input type="text" class="mini-input pdep-env-name" placeholder="变量名" value="' + escapeHtml(e.name) + '" style="flex:2;">' +
-            '<input type="text" class="mini-input pdep-env-val" placeholder="变量值" value="' + escapeHtml(e.value ?? '') + '" style="flex:2.5;">' +
-            '<select class="mini-select pdep-env-act" style="flex:1; padding:6px 4px !important;">' +
-              '<option value="keep"' + ((e.action || 'keep') === 'keep' ? ' selected' : '') + '>保留</option>' +
-              '<option value="replace"' + (e.action === 'replace' ? ' selected' : '') + '>替换</option>' +
-            '</select>' +
-            '<button type="button" class="btn-icon pdep-rm-row" style="color:#ef4444; padding:4px;" title="删除">✖</button>' +
-          '</div>'
-        ).join('');
-
-        const boundHtml = boundAccs.length > 0
-          ? boundAccs.map(({ acc, idx }) => {
-              const checked = savedTask ? savedTask.accountIdentifiers.includes(acc.identifier) : false;
-              return renderServerCheckboxItem(acc, idx, section.key, type, proj.id, 'bound', checked);
-            }).join('')
-          : '<div style="font-size:12px; color:#94a3b8; padding:8px 0; text-align:center;">暂无已绑定服务器</div>';
-
-        const unboundHtml = unboundAccs.length > 0
-          ? unboundAccs.map(({ acc, idx }) => {
-              const checked = savedTask ? savedTask.accountIdentifiers.includes(acc.identifier) : false;
-              return renderServerCheckboxItem(acc, idx, section.key, type, proj.id, 'unbound', checked);
-            }).join('')
-          : '<div style="font-size:12px; color:#94a3b8; padding:8px 0; text-align:center;">暂无未绑定服务器</div>';
-
-        const boundAllChecked = boundAccs.length > 0 && boundAccs.every(({ acc }) => savedTask ? savedTask.accountIdentifiers.includes(acc.identifier) : false);
-        const unboundAllChecked = unboundAccs.length > 0 && unboundAccs.every(({ acc }) => savedTask ? savedTask.accountIdentifiers.includes(acc.identifier) : false);
-
-        return '<div class="proj-node" data-section="' + escapeHtml(section.key) + '" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '" data-unique-id="' + escapeHtml(uniqueId) + '">' +
-          '<div class="proj-node-header">' +
-            '<div class="proj-node-left">' +
-              '<input type="checkbox" class="pdep-proj-cb" ' + (isAutoEnabled ? 'checked ' : '') + 'data-section="' + escapeHtml(section.key) + '" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '">' +
-              '<span class="type-pill ' + (type === 'worker' ? 'w' : 'p') + '">' + (type === 'worker' ? 'Worker' : 'Pages') + '</span>' +
-              '<span class="proj-name-title">' + escapeHtml(proj.name) + '</span>' +
-              (isAutoEnabled ? '<span class="auto-active-tag">自动部署中 (' + savedTask.accountIdentifiers.length + '服)</span>' : '') +
-              '<span class="meta-hint">已绑 ' + boundAccs.length + ' 服 · 未绑 ' + unboundAccs.length + ' 服</span>' +
-            '</div>' +
-            '<span class="pnode-arrow" style="color:#94a3b8; font-size:11px;">' + (isNodeOpen ? '▲' : '▼') + '</span>' +
-          '</div>' +
-          '<div class="proj-node-body' + (isNodeOpen ? ' active' : '') + '">' +
-            '<div class="three-cards-grid">' +
-              '<div class="detail-subcard">' +
-                '<div class="detail-subcard-title"><span>📝 1. 项目详情</span><span style="font-size:11px; color:#94a3b8; font-weight:normal;">可修改</span></div>' +
-                '<div style="margin-bottom:8px;">' +
-                  '<span class="mini-label">KV 绑定设置</span>' +
-                  '<div class="pdep-kv-list">' + kvRowsHtml + '</div>' +
-                  '<button type="button" class="mini-add-btn pdep-add-kv">➕ 添加 KV</button>' +
-                '</div>' +
-                '<div style="margin-bottom:8px;">' +
-                  '<span class="mini-label">环境变量 (ENV)</span>' +
-                  '<div class="pdep-env-list">' + envRowsHtml + '</div>' +
-                  '<button type="button" class="mini-add-btn pdep-add-env">➕ 添加 ENV</button>' +
-                '</div>' +
-                '<div style="margin-bottom:8px;">' +
-                  '<span class="mini-label">项目子域名（可选）</span>' +
-                  '<input type="text" class="mini-input pdep-subdomain" placeholder="如：abc（留空不绑定自定义域）" value="' + escapeHtml(subVal) + '">' +
-                '</div>' +
-                '<div style="margin-bottom:4px;">' +
-                  '<span class="mini-label">' + (type === 'worker' ? '代码源地址' : 'ZIP 文件地址') + '</span>' +
-                  '<input type="text" class="mini-input pdep-source" placeholder="留空使用默认源或缺省前缀" value="' + escapeHtml(srcVal) + '">' +
-                '</div>' +
-                '<button type="button" class="mini-save-btn pdep-save-proj-edit" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '">💾 保存项目详情修改</button>' +
-              '</div>' +
-              '<div class="detail-subcard">' +
-                '<div class="detail-subcard-title">' +
-                  '<label style="display:flex; align-items:center; margin:0; cursor:pointer; font-size:13px;">' +
-                    '<input type="checkbox" class="pdep-card-select-all" ' + (boundAllChecked ? 'checked ' : '') + 'data-section="' + escapeHtml(section.key) + '" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '" data-bind-status="bound"> 🟢 2. 已绑定服务器' +
-                  '</label>' +
-                  '<span style="font-size:11px; color:#047857;">' + boundAccs.length + '</span>' +
-                '</div>' +
-                '<div class="srv-check-list">' + boundHtml + '</div>' +
-              '</div>' +
-              '<div class="detail-subcard">' +
-                '<div class="detail-subcard-title">' +
-                  '<label style="display:flex; align-items:center; margin:0; cursor:pointer; font-size:13px;">' +
-                    '<input type="checkbox" class="pdep-card-select-all" ' + (unboundAllChecked ? 'checked ' : '') + 'data-section="' + escapeHtml(section.key) + '" data-type="' + type + '" data-proj-id="' + escapeHtml(proj.id) + '" data-bind-status="unbound"> ⚪ 3. 未绑定服务器' +
-                  '</label>' +
-                  '<span style="font-size:11px; color:#64748b;">' + unboundAccs.length + '</span>' +
-                '</div>' +
-                '<div class="srv-check-list">' + unboundHtml + '</div>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-        '</div>';
-      }
-
-      function renderSections() {
-        const container = document.getElementById('projectGroupsContainer');
-        const sections = buildSections();
-        if (!sections.length) {
-          container.innerHTML = '<p style="text-align:center; color:#94a3b8; font-size:13px; margin:20px 0;">暂无可选项目，请先前往“系统设置”添加并显示项目。</p>';
-          return;
-        }
-
-        container.innerHTML = sections.map(sec => {
-          const isSecOpen = expandedGroups.has(sec.key);
-          const badgeCls = sec.isAll ? 'group-badge all-badge' : 'group-badge';
-          const allSecChecked = sec.items.length > 0 && sec.items.every(e => !!getSavedTaskForProject(e.type, e.proj.id));
-          return '<div class="group-section" data-section="' + escapeHtml(sec.key) + '">' +
-            '<div class="group-header">' +
-              '<div class="group-header-left">' +
-                '<input type="checkbox" class="pdep-sec-cb" ' + (allSecChecked ? 'checked ' : '') + 'data-section="' + escapeHtml(sec.key) + '">' +
-                '<span>' + escapeHtml(sec.title) + '</span>' +
-                '<span class="' + badgeCls + '">' + sec.items.length + ' 项</span>' +
-              '</div>' +
-              '<span class="sec-arrow" style="color:#94a3b8; font-size:12px;">' + (isSecOpen ? '▲' : '▼') + '</span>' +
-            '</div>' +
-            '<div class="group-body' + (isSecOpen ? ' active' : '') + '">' +
-              sec.items.map(entry => renderProjectNode(sec, entry)).join('') +
-            '</div>' +
-          '</div>';
+    // 渲染该项目可选的服务器/账户列表
+    const targetAccs = safeAccounts.length > 0 ? safeAccounts : [];
+    const serversHtml = targetAccs.length === 0
+      ? `<div style="font-size:12px; color:#94a3b8;">暂无可用 Cloudflare 账户，请先在账户管理中添加。</div>`
+      : targetAccs.map(acc => {
+          const accId = String(acc.id || acc.accountId || '');
+          const accLabel = acc.remark || acc.name || acc.email || accId;
+          const isChecked = activeAccSet.has(accId);
+          return `
+            <label class="pdep-srv-item" style="display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border:1px solid ${isChecked ? '#93c5fd' : '#e2e8f0'}; background:${isChecked ? '#eff6ff' : '#f8fafc'}; border-radius:6px; font-size:12px; cursor:pointer; user-select:none;">
+              <input type="checkbox" class="pdep-srv-cb"
+                data-account-id="${escapeHtml(accId)}"
+                data-target-name="${escapeHtml(projName)}"
+                data-deploy-type="${escapeHtml(deployType)}"
+                ${isChecked ? 'checked' : ''}>
+              <span>${escapeHtml(accLabel)}</span>
+            </label>
+          `;
         }).join('');
 
-        bindSectionEvents();
+    return `
+      <div class="pdep-proj-card"
+        data-project-id="${escapeHtml(pid)}"
+        data-proj-name="${escapeHtml(projName)}"
+        data-source-url="${escapeHtml(sourceUrl)}"
+        style="border:1.5px solid ${isAutoActive ? '#3b82f6' : '#e2e8f0'}; border-radius:10px; padding:12px 14px; background:#ffffff; transition:border-color 0.2s;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:14px; color:#1e293b; cursor:pointer;">
+            <input type="checkbox" class="pdep-proj-cb" ${isAutoActive ? 'checked' : ''} style="width:16px; height:16px; cursor:pointer;">
+            <span>${escapeHtml(projName)}</span>
+            <span style="font-size:11px; font-weight:500; padding:2px 6px; border-radius:4px; background:#f1f5f9; color:#475569; text-transform:uppercase;">
+              ${escapeHtml(deployType)}
+            </span>
+            <span class="auto-deploy-badge" style="display:${isAutoActive ? 'inline-block' : 'none'}; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:#dcfce7; color:#15803d;">
+              ● 自动部署中
+            </span>
+          </label>
+          <div style="display:flex; align-items:center; gap:6px; font-size:12px; color:#64748b;">
+            <span>自定义子域:</span>
+            <input type="text" class="pdep-subdomain-input" value="${escapeHtml(displaySubdomain)}" placeholder="留空按默认"
+              style="padding:3px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; width:140px;">
+          </div>
+        </div>
+        <div style="font-size:12px; color:#64748b; margin-bottom:8px; word-break:break-all;">
+          源码地址: <span style="color:#334155;">${escapeHtml(sourceUrl || '未配置源码 URL')}</span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <span style="font-size:12px; color:#475569; font-weight:500;">目标账户:</span>
+          ${serversHtml}
+        </div>
+      </div>
+    `;
+  };
+
+  // 渲染分组列表
+  const groupsHtml = groupNames.length === 0
+    ? `<div style="padding:30px; text-align:center; color:#94a3b8; background:#fff; border-radius:10px; border:1px dashed #cbd5e1;">暂无项目，请先在项目管理中添加项目。</div>`
+    : groupNames.map((gName, idx) => {
+        const list = groups[gName];
+        return `
+          <div class="pdep-group-box" style="margin-bottom:14px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; overflow:hidden;">
+            <div class="pdep-group-header" onclick="toggleAutoGroup(this)"
+              style="padding:10px 14px; background:#f1f5f9; display:flex; justify-content:space-between; align-items:center; cursor:pointer; user-select:none;">
+              <div style="font-weight:600; font-size:13px; color:#334155; display:flex; align-items:center; gap:6px;">
+                <span class="grp-arrow">▼</span>
+                <span>📁 ${escapeHtml(gName)}</span>
+                <span style="font-size:12px; color:#64748b; font-weight:400;">(${list.length} 个项目)</span>
+              </div>
+              <span style="font-size:12px; color:#64748b;">点击展开/折叠</span>
+            </div>
+            <div class="pdep-group-body" style="padding:12px; display:grid; gap:10px;">
+              ${list.map(renderProjectCard).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+  // 渲染历史日志
+  const logsHtml = logs.length === 0
+    ? `<div style="color:#94a3b8; font-size:12px;">暂无自动部署日志记录</div>`
+    : logs.map(item => `
+        <div style="padding:4px 0; border-bottom:1px dashed #f1f5f9; font-size:12px; color:#334155;">
+          <span style="color:#94a3b8; margin-right:6px;">[${escapeHtml(item.time || '')}]</span>
+          <span>${escapeHtml(item.message || '')}</span>
+        </div>
+      `).join('');
+
+  return `
+    <div style="max-width:1050px; margin:0 auto; padding:16px;">
+      <!-- 顶部标题与当前状态提示 -->
+      <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:16px 20px; margin-bottom:16px; box-shadow:0 1px 2px rgba(0,0,0,0.03);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h2 style="margin:0 0 4px 0; font-size:18px; color:#0f172a;">🤖 自动部署规则配置</h2>
+            <div style="font-size:13px; color:#64748b;">勾选项目及目标账户后保存；取消勾选所有项目并保存可清空自动部署（0 选取模式）。</div>
+          </div>
+          <div id="autoDeploySummaryBadge" style="font-size:13px; font-weight:600; padding:6px 12px; border-radius:8px; background:${tasks.length > 0 ? '#eff6ff' : '#f1f5f9'}; color:${tasks.length > 0 ? '#1d4ed8' : '#475569'};">
+            ${tasks.length > 0
+              ? `当前已启用: ${activeProjectCount} 个项目 / ${tasks.length} 条部署规则`
+              : '当前已保存 0 项自动部署规则（没有需要自动部署的项目）'}
+          </div>
+        </div>
+
+        <!-- 操作按钮栏 -->
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding-top:10px; border-top:1px solid #f1f5f9;">
+          <button id="btnSetAutoDeploy" type="button"
+            style="background:#2563eb; color:#fff; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer;">
+            ⚙️ 设置自动部署
+          </button>
+          <button id="btnClearAllAutoDeploy" type="button"
+            style="background:#fff; color:#dc2626; border:1px solid #fecaca; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer;">
+            🧹 全部取消勾选
+          </button>
+          <button id="btnRunAutoNow" type="button"
+            style="background:#0f172a; color:#fff; border:none; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer;">
+            🔍 立即侦测一次
+          </button>
+          <span id="autoDeployStatusText" style="font-size:13px; color:#64748b; margin-left:4px;"></span>
+        </div>
+      </div>
+
+      <!-- 项目列表区 -->
+      <div id="autoDeployProjectContainer">
+        ${groupsHtml}
+      </div>
+
+      <!-- 自动部署执行日志区 -->
+      <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:16px 20px; margin-top:16px;">
+        <div style="font-weight:600; font-size:14px; color:#1e293b; margin-bottom:10px;">📋 自动部署日志</div>
+        <div id="autoDeployLogBox" style="max-height:260px; overflow-y:auto; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; font-family:monospace;">
+          ${logsHtml}
+        </div>
+      </div>
+    </div>
+
+    <script>
+      function escapeClientHtml(str) {
+        return String(str || '').replace(/[&<>"']/g, s => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[s]));
       }
 
-      function syncSectionCheckbox(secKey) {
-        const secCb = document.querySelector('.pdep-sec-cb[data-section="' + secKey + '"]');
-        const projCbs = Array.from(document.querySelectorAll('.pdep-proj-cb[data-section="' + secKey + '"]'));
-        if (secCb && projCbs.length > 0) {
-          secCb.checked = projCbs.every(c => c.checked);
+      function appendAutoLog(msg, isErr = false) {
+        const logBox = document.getElementById('autoDeployLogBox');
+        if (!logBox) return;
+        const line = document.createElement('div');
+        line.style.padding = '4px 0';
+        line.style.borderBottom = '1px dashed #e2e8f0';
+        line.style.fontSize = '12px';
+        line.style.color = isErr ? '#dc2626' : '#334155';
+        const now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        line.innerHTML = '<span style="color:#94a3b8; margin-right:6px;">[' + now + ']</span><span>' + escapeClientHtml(msg) + '</span>';
+        logBox.prepend(line);
+      }
+
+      function toggleAutoGroup(headerEl) {
+        const body = headerEl.nextElementSibling;
+        const arrow = headerEl.querySelector('.grp-arrow');
+        if (!body) return;
+        const isHidden = body.style.display === 'none';
+        body.style.display = isHidden ? 'grid' : 'none';
+        if (arrow) arrow.textContent = isHidden ? '▼' : '▶';
+      }
+
+      function syncProjectCheckState(projCard) {
+        if (!projCard) return;
+        const projCb = projCard.querySelector('.pdep-proj-cb');
+        const srvCbs = Array.from(projCard.querySelectorAll('.pdep-srv-cb'));
+        const checkedSrvs = srvCbs.filter(cb => cb.checked);
+
+        if (projCb) {
+          projCb.checked = checkedSrvs.length > 0;
         }
-      }
 
-      function bindSectionEvents() {
-        document.querySelectorAll('.group-header').forEach(h => {
-          h.addEventListener('click', function (e) {
-            if (e.target.tagName === 'INPUT') return;
-            const secEl = this.closest('.group-section');
-            const secKey = secEl.dataset.section;
-            const body = secEl.querySelector('.group-body');
-            const next = !body.classList.contains('active');
-            if (next) {
-              expandedGroups.add(secKey);
-              if (secKey.startsWith('grp:') && !autoCheckedOnExpandGroups.has(secKey)) {
-                autoCheckedOnExpandGroups.add(secKey);
-              }
-            } else {
-              expandedGroups.delete(secKey);
-            }
-            body.classList.toggle('active', next);
-            this.querySelector('.sec-arrow').textContent = next ? '▲' : '▼';
-          });
-        });
-
-        document.querySelectorAll('.pdep-sec-cb').forEach(cb => {
-          cb.addEventListener('change', function (e) {
-            e.stopPropagation();
-            const secKey = this.dataset.section;
-            document.querySelectorAll('.pdep-proj-cb[data-section="' + secKey + '"]').forEach(pcb => {
-              pcb.checked = this.checked;
-            });
-          });
-        });
-
-        document.querySelectorAll('.proj-node-header').forEach(h => {
-          h.addEventListener('click', function (e) {
-            if (e.target.tagName === 'INPUT') return;
-            const nodeEl = this.closest('.proj-node');
-            const uid = nodeEl.dataset.uniqueId;
-            const body = nodeEl.querySelector('.proj-node-body');
-            const next = !body.classList.contains('active');
-            if (next) expandedProjectNodes.add(uid); else expandedProjectNodes.delete(uid);
-            body.classList.toggle('active', next);
-            this.querySelector('.pnode-arrow').textContent = next ? '▲' : '▼';
-          });
-        });
-
-        document.querySelectorAll('.pdep-proj-cb').forEach(cb => {
-          cb.addEventListener('change', function (e) {
-            e.stopPropagation();
-            syncSectionCheckbox(this.dataset.section);
-          });
-        });
-
-        document.querySelectorAll('.pdep-card-select-all').forEach(cb => {
-          cb.addEventListener('change', function () {
-            const nodeEl = this.closest('.proj-node');
-            const status = this.dataset.bindStatus;
-            nodeEl.querySelectorAll('.pdep-srv-cb[data-bind-status="' + status + '"]').forEach(scb => {
-              scb.checked = this.checked;
-            });
-          });
-        });
-
-        document.querySelectorAll('.pdep-srv-cb').forEach(scb => {
-          scb.addEventListener('change', function () {
-            const nodeEl = this.closest('.proj-node');
-            const status = this.dataset.bindStatus;
-            const allInCard = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb[data-bind-status="' + status + '"]'));
-            const cardAllCb = nodeEl.querySelector('.pdep-card-select-all[data-bind-status="' + status + '"]');
-            if (cardAllCb && allInCard.length > 0) {
-              cardAllCb.checked = allInCard.every(c => c.checked);
-            }
-          });
-        });
-
-        document.querySelectorAll('.pdep-add-kv').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const list = this.closest('.detail-subcard').querySelector('.pdep-kv-list');
-            const row = document.createElement('div');
-            row.className = 'mini-row pdep-kv-row';
-            row.innerHTML =
-              '<input type="text" class="mini-input pdep-kv-bind" placeholder="KV变量(如KV)" style="flex:2;">' +
-              '<input type="text" class="mini-input pdep-kv-repo" placeholder="KV仓库名" style="flex:2.5;">' +
-              '<select class="mini-select pdep-kv-act" style="flex:1; padding:6px 4px !important;"><option value="keep">保留</option><option value="clear">清空</option></select>' +
-              '<button type="button" class="btn-icon pdep-rm-row" style="color:#ef4444; padding:4px;" title="删除">✖</button>';
-            row.querySelector('.pdep-rm-row').addEventListener('click', () => row.remove());
-            list.appendChild(row);
-          });
-        });
-
-        document.querySelectorAll('.pdep-add-env').forEach(btn => {
-          btn.addEventListener('click', function () {
-            const list = this.closest('.detail-subcard').querySelector('.pdep-env-list');
-            const row = document.createElement('div');
-            row.className = 'mini-row pdep-env-row';
-            row.innerHTML =
-              '<input type="text" class="mini-input pdep-env-name" placeholder="变量名" style="flex:2;">' +
-              '<input type="text" class="mini-input pdep-env-val" placeholder="变量值" style="flex:2.5;">' +
-              '<select class="mini-select pdep-env-act" style="flex:1; padding:6px 4px !important;"><option value="keep">保留</option><option value="replace">替换</option></select>' +
-              '<button type="button" class="btn-icon pdep-rm-row" style="color:#ef4444; padding:4px;" title="删除">✖</button>';
-            row.querySelector('.pdep-rm-row').addEventListener('click', () => row.remove());
-            list.appendChild(row);
-          });
-        });
-
-        document.querySelectorAll('.pdep-rm-row').forEach(btn => {
-          btn.addEventListener('click', function () { this.closest('.mini-row').remove(); });
-        });
-
-        document.querySelectorAll('.pdep-save-proj-edit').forEach(btn => {
-          btn.addEventListener('click', async function () {
-            const type = this.dataset.type;
-            const projId = this.dataset.projId;
-            const nodeEl = this.closest('.proj-node');
-            const edited = readEditedProjectFromNode(nodeEl, type, projId);
-            if (!edited) return;
-            const targetArr = type === 'worker' ? allWorkerProjects : allPageProjects;
-            const idx = targetArr.findIndex(x => x.id === projId);
-            if (idx < 0) return;
-            targetArr[idx] = {
-              ...targetArr[idx],
-              kvs: edited.kvs, kvBinding: edited.kvBinding, kvName: edited.kvName, kvAction: edited.kvAction,
-              envs: edited.envs, subdomain: edited.subdomain, codeUrl: edited.codeUrl
-            };
-            const res = await fetch('/api/projects', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ workerProjects: allWorkerProjects, pageProjects: allPageProjects, projectGroups: allProjectGroups })
-            });
-            const data = await res.json();
-            alert(data.success ? '✅ 项目详情已保存！' : ('❌ 保存失败: ' + (data.error || '未知错误')));
-          });
-        });
-      }
-
-      function readEditedProjectFromNode(nodeEl, type, projId) {
-        const targetArr = type === 'worker' ? allWorkerProjects : allPageProjects;
-        const baseProj = targetArr.find(x => x.id === projId);
-        if (!baseProj) return null;
-
-        const kvs = Array.from(nodeEl.querySelectorAll('.pdep-kv-row')).map(row => ({
-          binding: row.querySelector('.pdep-kv-bind').value.trim(),
-          name: row.querySelector('.pdep-kv-repo').value.trim(),
-          action: row.querySelector('.pdep-kv-act').value
-        })).filter(k => k.name || k.binding);
-
-        const envs = Array.from(nodeEl.querySelectorAll('.pdep-env-row')).map(row => ({
-          name: row.querySelector('.pdep-env-name').value.trim(),
-          value: row.querySelector('.pdep-env-val').value.trim(),
-          action: row.querySelector('.pdep-env-act').value
-        })).filter(e => e.name);
-
-        const subdomain = nodeEl.querySelector('.pdep-subdomain').value.trim();
-        const codeUrl = nodeEl.querySelector('.pdep-source').value.trim();
-        const firstKv = kvs[0] || { binding: '', name: '', action: 'keep' };
-
-        return { ...baseProj, kvs, kvBinding: firstKv.binding, kvName: firstKv.name, kvAction: firstKv.action, envs, subdomain, codeUrl };
-      }
-
-      document.getElementById('btnSetAutoDeploy').addEventListener('click', async function () {
-        const btn = this;
-        const output = document.getElementById('logOutput');
-        const checkedProjCbs = Array.from(document.querySelectorAll('.pdep-proj-cb:checked'));
-
-        const tasks = [];
-        const seenProj = new Set();
-
-        for (const pcb of checkedProjCbs) {
-          const type = pcb.dataset.type;
-          const projId = pcb.dataset.projId;
-          const key = type + ':' + projId;
-          if (seenProj.has(key)) continue;
-          seenProj.add(key);
-
-          const nodeEl = pcb.closest('.proj-node');
-          const editedProj = readEditedProjectFromNode(nodeEl, type, projId);
-          if (!editedProj) continue;
-
-          const checkedSrvCbs = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb:checked'));
-          const accIdentifiers = [];
-          const seenAcc = new Set();
-          checkedSrvCbs.forEach(scb => {
-            const accIdx = parseInt(scb.dataset.accIdx);
-            const acc = allAccounts[accIdx];
-            if (!acc || seenAcc.has(acc.identifier)) return;
-            seenAcc.add(acc.identifier);
-            accIdentifiers.push(acc.identifier);
-          });
-
-          if (accIdentifiers.length > 0) {
-            tasks.push({
-              type,
-              projId,
-              projName: editedProj.name,
-              kvs: editedProj.kvs,
-              kvBinding: editedProj.kvBinding,
-              kvName: editedProj.kvName,
-              kvAction: editedProj.kvAction,
-              envs: editedProj.envs,
-              subdomain: editedProj.subdomain,
-              codeUrl: editedProj.codeUrl,
-              accountIdentifiers: accIdentifiers
-            });
+        srvCbs.forEach(cb => {
+          const label = cb.closest('.pdep-srv-item');
+          if (label) {
+            label.style.borderColor = cb.checked ? '#93c5fd' : '#e2e8f0';
+            label.style.background = cb.checked ? '#eff6ff' : '#f8fafc';
           }
-        }
+        });
 
-        btn.disabled = true;
-        output.value = '正在保存自动部署设置并初始化源码指纹...\\n';
-        output.scrollTop = output.scrollHeight;
+        projCard.style.borderColor = (projCb && projCb.checked && checkedSrvs.length > 0) ? '#3b82f6' : '#e2e8f0';
+      }
 
-        try {
-          const res = await fetch('/api/autodeploy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tasks })
-          });
-          const data = await res.json();
-          if (data.success) {
-            autoConfig.enabled = data.enabled === true;
-            autoConfig.intervalMinutes = data.intervalMinutes || 30;
-            autoConfig.tasks = data.tasks || tasks;
-            renderStatusBanner();
-            renderSections();
-            output.value += (data.logs || []).join('\\n') + '\\n';
-            output.value += '\\n✅ 自动部署规则已保存（共 ' + autoConfig.tasks.length + ' 项）。' +
-              (autoConfig.enabled ? '全局自动部署已开启，将按每 ' + autoConfig.intervalMinutes + ' 分钟侦测源码变更。' : '提示：当前【系统设置 -> 自动部署设置】全局开关处于关闭状态，开启后才会自动执行。') + '\\n';
+      function refreshAutoDeployBadges(savedTasks) {
+        const activeProjSet = new Set(
+          (savedTasks || [])
+            .filter(t => t && t.accountId)
+            .map(t => String(t.projectId || t.name || ''))
+        );
+
+        document.querySelectorAll('.pdep-proj-card').forEach(card => {
+          const pid = String(card.dataset.projectId || card.dataset.projName || '');
+          const projCb = card.querySelector('.pdep-proj-cb');
+          const srvCbs = Array.from(card.querySelectorAll('.pdep-srv-cb'));
+          const badge = card.querySelector('.auto-deploy-badge');
+          const isActive = activeProjSet.has(pid);
+
+          if (!isActive) {
+            if (projCb) projCb.checked = false;
+            srvCbs.forEach(cb => { cb.checked = false; });
+            if (badge) badge.style.display = 'none';
           } else {
-            output.value += '[错误] 保存失败: ' + (data.error || '未知错误') + '\\n';
+            if (badge) badge.style.display = 'inline-block';
           }
-        } catch (err) {
-          output.value += '[异常] ' + err.message + '\\n';
-        } finally {
-          output.scrollTop = output.scrollHeight;
-          btn.disabled = false;
-        }
-      });
+          syncProjectCheckState(card);
+        });
 
-      document.getElementById('btnRunAutoNow').addEventListener('click', async function () {
-        const btn = this;
-        const output = document.getElementById('logOutput');
-        btn.disabled = true;
-        output.value = '正在立即执行一次源码侦测...\\n';
-        output.scrollTop = output.scrollHeight;
-        try {
-          const res = await fetch('/api/autodeploy/run', { method: 'POST' });
-          const data = await res.json();
-          output.value += (data.logs || []).join('\\n') + '\\n';
-          await initAutoDeployPage();
-        } catch (err) {
-          output.value += '[异常] ' + err.message + '\\n';
-        } finally {
-          output.scrollTop = output.scrollHeight;
-          btn.disabled = false;
+        const summaryBadge = document.getElementById('autoDeploySummaryBadge');
+        if (summaryBadge) {
+          if (!savedTasks || savedTasks.length === 0) {
+            summaryBadge.textContent = '当前已保存 0 项自动部署规则（没有需要自动部署的项目）';
+            summaryBadge.style.background = '#f1f5f9';
+            summaryBadge.style.color = '#475569';
+          } else {
+            summaryBadge.textContent = '当前已启用: ' + activeProjSet.size + ' 个项目 / ' + savedTasks.length + ' 条部署规则';
+            summaryBadge.style.background = '#eff6ff';
+            summaryBadge.style.color = '#1d4ed8';
+          }
         }
-      });
-
-      async function initAutoDeployPage() {
-        const [accRes, autoRes] = await Promise.all([fetch('/api/accounts'), fetch('/api/autodeploy')]);
-        const accData = await accRes.json();
-        const autoData = await autoRes.json();
-        if (accData.success) {
-          allAccounts = accData.accounts || [];
-          allWorkerProjects = accData.workerProjects || [];
-          allPageProjects = accData.pageProjects || [];
-          allProjectGroups = Array.isArray(accData.projectGroups) ? accData.projectGroups : [];
-        }
-        if (autoData.success) {
-          autoConfig = {
-            enabled: autoData.enabled === true,
-            intervalMinutes: autoData.intervalMinutes || 30,
-            lastCheckTimeStr: autoData.lastCheckTimeStr || '',
-            tasks: Array.isArray(autoData.tasks) ? autoData.tasks : []
-          };
-        }
-        renderStatusBanner();
-        renderSections();
       }
 
-      initAutoDeployPage();
-    })();
-  </script>
-</body></html>`;
-}
+      // 绑定项目与目标账户勾选联动
+      document.querySelectorAll('.pdep-proj-card').forEach(card => {
+        const projCb = card.querySelector('.pdep-proj-cb');
+        const srvCbs = Array.from(card.querySelectorAll('.pdep-srv-cb'));
 
+        if (projCb) {
+          projCb.addEventListener('change', () => {
+            if (!projCb.checked) {
+              srvCbs.forEach(cb => { cb.checked = false; });
+            } else if (srvCbs.length > 0 && !srvCbs.some(cb => cb.checked)) {
+              srvCbs.forEach(cb => { cb.checked = true; });
+            }
+            syncProjectCheckState(card);
+          });
+        }
+
+        srvCbs.forEach(srvCb => {
+          srvCb.addEventListener('change', () => {
+            syncProjectCheckState(card);
+          });
+        });
+      });
+
+      // 一键“全部取消勾选”
+      const btnClearAll = document.getElementById('btnClearAllAutoDeploy');
+      if (btnClearAll) {
+        btnClearAll.addEventListener('click', () => {
+          document.querySelectorAll('.pdep-proj-cb').forEach(cb => { cb.checked = false; });
+          document.querySelectorAll('.pdep-srv-cb').forEach(cb => { cb.checked = false; });
+          document.querySelectorAll('.pdep-proj-card').forEach(card => syncProjectCheckState(card));
+
+          const statusEl = document.getElementById('autoDeployStatusText');
+          if (statusEl) {
+            statusEl.textContent = '已取消所有勾选，请点击“⚙️ 设置自动部署”以保存生效';
+            statusEl.style.color = '#d97706';
+          }
+          appendAutoLog('已一键取消所有项目与目标账户勾选（尚未保存，请点击“设置自动部署”确认）。');
+        });
+      }
+
+      // 保存自动部署规则（支持 tasks.length === 0）
+      const btnSetAuto = document.getElementById('btnSetAutoDeploy');
+      if (btnSetAuto) {
+        btnSetAuto.addEventListener('click', async () => {
+          const statusEl = document.getElementById('autoDeployStatusText');
+          const tasks = [];
+
+          document.querySelectorAll('.pdep-proj-card').forEach(card => {
+            const projCb = card.querySelector('.pdep-proj-cb');
+            if (!projCb || !projCb.checked) return;
+
+            const checkedSrvs = Array.from(card.querySelectorAll('.pdep-srv-cb:checked'));
+            if (checkedSrvs.length === 0) return;
+
+            const projectId = card.dataset.projectId || '';
+            const projectName = card.dataset.projName || '';
+            const sourceUrl = card.dataset.sourceUrl || '';
+            const subdomainInput = card.querySelector('.pdep-subdomain-input');
+            const subdomain = subdomainInput ? subdomainInput.value.trim() : '';
+
+            checkedSrvs.forEach(srvCb => {
+              tasks.push({
+                projectId,
+                name: projectName,
+                accountId: srvCb.dataset.accountId || '',
+                targetName: srvCb.dataset.targetName || projectName,
+                deployType: srvCb.dataset.deployType || 'worker',
+                sourceUrl,
+                subdomain
+              });
+            });
+          });
+
+          btnSetAuto.disabled = true;
+          const origText = btnSetAuto.textContent;
+          btnSetAuto.textContent = '⏳ 正在保存...';
+
+          try {
+            const resp = await fetch('/api/autodeploy', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tasks })
+            });
+            const resData = await resp.json();
+            if (!resp.ok || !resData.ok) {
+              throw new Error(resData.error || ('HTTP ' + resp.status));
+            }
+
+            refreshAutoDeployBadges(tasks);
+
+            if (tasks.length === 0) {
+              const zeroMsg = '当前已保存 0 项自动部署规则（没有需要自动部署的项目）';
+              if (statusEl) {
+                statusEl.textContent = zeroMsg;
+                statusEl.style.color = '#059669';
+              }
+              appendAutoLog(zeroMsg);
+            } else {
+              const okMsg = '已成功保存 ' + tasks.length + ' 项自动部署规则';
+              if (statusEl) {
+                statusEl.textContent = okMsg;
+                statusEl.style.color = '#059669';
+              }
+              appendAutoLog(okMsg);
+            }
+          } catch (err) {
+            const errMsg = '保存自动部署失败: ' + err.message;
+            if (statusEl) {
+              statusEl.textContent = errMsg;
+              statusEl.style.color = '#dc2626';
+            }
+            appendAutoLog(errMsg, true);
+          } finally {
+            btnSetAuto.disabled = false;
+            btnSetAuto.textContent = origText;
+          }
+        });
+      }
+
+      // 立即侦测一次
+      const btnRunNow = document.getElementById('btnRunAutoNow');
+      if (btnRunNow) {
+        btnRunNow.addEventListener('click', async () => {
+          const statusEl = document.getElementById('autoDeployStatusText');
+          btnRunNow.disabled = true;
+          const origText = btnRunNow.textContent;
+          btnRunNow.textContent = '⏳ 侦测中...';
+          if (statusEl) {
+            statusEl.textContent = '正在执行远端源码指纹侦测...';
+            statusEl.style.color = '#2563eb';
+          }
+          appendAutoLog('手动触发立即侦测一次...');
+
+          try {
+            const resp = await fetch('/api/autodeploy/run', { method: 'POST' });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+              throw new Error(data.error || ('HTTP ' + resp.status));
+            }
+            const msg = data.message || '侦测完成';
+            if (statusEl) {
+              statusEl.textContent = msg;
+              statusEl.style.color = '#059669';
+            }
+            appendAutoLog(msg);
+          } catch (err) {
+            const errMsg = '侦测执行失败: ' + err.message;
+            if (statusEl) {
+              statusEl.textContent = errMsg;
+              statusEl.style.color = '#dc2626';
+            }
+            appendAutoLog(errMsg, true);
+          } finally {
+            btnRunNow.disabled = false;
+            btnRunNow.textContent = origText;
+          }
+        });
+      }
+    </script>
+  `;
+}
 
 // ==================== 系统设置页面（原“账户管理”） ====================
 function getAccountsPage() {
