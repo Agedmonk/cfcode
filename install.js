@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151513"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151525"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4627,7 +4627,7 @@ function getSingleDeployPage() {
 // ==================== 系统设置页面（原“账户管理”） ====================
 function getAccountsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>系统设置 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
-    .form-group { margin-bottom: 12px; }
+    .form-group { margin-bottom: 14px; }
     label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
     .account-item { border: 1px solid var(--border); border-radius: 8px; padding: 12px 15px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; background: #fff; transition: 0.2s; }
     .account-item:hover { border-color: #cbd5e1; box-shadow: 0 2px 5px rgba(0,0,0,0.03); }
@@ -4642,14 +4642,16 @@ function getAccountsPage() {
     .account-id { font-size: 12px; color: #64748b; font-family: monospace; word-break: break-all; }
     .account-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
 
-    .section-card { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 15px; margin-bottom: 18px; }
-    .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
+    .section-divider { border-top: 1px solid var(--border); margin: 22px 0 18px; padding-top: 18px; }
+    .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
     .section-title { font-size: 15px; font-weight: 600; color: #1e293b; margin: 0; }
 
-    .auto-settings-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
-    .switch-box { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer; font-size: 13px; color: #1e293b; font-weight: 500; }
+    .auto-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .auto-switch-label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; font-size: 13px; color: #1e293b; font-weight: 500; }
+    .auto-interval-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #475569; }
+    .auto-interval-wrap input[type="number"] { width: 84px; padding: 7px 8px; font-size: 12.5px; }
 
-    .prefix-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+    .prefix-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; background: #fff; flex-wrap: wrap; }
     .prefix-row:last-child { margin-bottom: 0; }
     .prefix-radio-label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; font-size: 12.5px; color: #1e293b; word-break: break-all; flex: 1; }
     .prefix-badge { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-weight: 500; }
@@ -4661,18 +4663,18 @@ function getAccountsPage() {
     .hidden-badge { font-size: 11px; color: #ef4444; background: #fef2f2; border: 1px solid #fecaca; padding: 1px 6px; border-radius: 4px; margin-left: 6px; }
     .shown-badge { font-size: 11px; color: #10b981; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 1px 6px; border-radius: 4px; margin-left: 6px; }
 
-    .sub-modal-box { margin-top: 12px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; background: #f8fafc; }
+    .sub-modal-box { margin-top: 10px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
     .sub-modal-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap; }
-    .sub-modal-title { font-size: 13.5px; font-weight: 600; color: #1e293b; }
+    .sub-modal-title { font-size: 13px; font-weight: 600; color: #1e293b; }
 
     .bind-srv-section { margin-top: 8px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; overflow: hidden; }
     .bind-srv-sec-hdr {
-      padding: 8px 10px; background: #f1f5f9; cursor: pointer;
+      padding: 8px 10px; background: #f8fafc; cursor: pointer;
       display: flex; justify-content: space-between; align-items: center;
       font-size: 12.5px; font-weight: 600; color: #334155; user-select: none;
     }
-    .bind-srv-sec-hdr:hover { background: #e2e8f0; }
-    .bind-srv-sec-body { display: none; padding: 8px 10px; border-top: 1px solid #e2e8f0; max-height: 180px; overflow-y: auto; }
+    .bind-srv-sec-hdr:hover { background: #f1f5f9; }
+    .bind-srv-sec-body { display: none; padding: 8px 10px; border-top: 1px solid #e2e8f0; max-height: 170px; overflow-y: auto; }
     .bind-srv-sec-body.active { display: block; }
     .bind-srv-item { display: flex; align-items: center; justify-content: space-between; padding: 5px 4px; border-bottom: 1px dashed #f1f5f9; font-size: 12px; }
     .bind-srv-item:last-child { border-bottom: none; }
@@ -4696,74 +4698,68 @@ function getAccountsPage() {
     .btn-import { background: #06b6d4; color: #fff; padding: 10px 14px; }
     .btn-import:hover { background: #0891b2; }
 
-    .button-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+    .button-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .button-grid button { flex: 1; min-width: 110px; font-size: 12px; }
 
     .modal-footer-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 15px; }
     .modal-footer-btns button { width: auto; padding: 9px 18px; }
-
-    @media (max-width: 640px) {
-      .auto-settings-grid { grid-template-columns: 1fr; }
-    }
   </style></head><body>
   <div class="container">
     <div class="card">
       ${renderPageHeader("⚙️ 系统设置")}
 
-      <div class="section-card">
-        <div class="section-header">
-          <h3 class="section-title">🔗 缺省地址前缀管理</h3>
-        </div>
-        <div style="display:flex; gap:8px; margin-bottom:10px;">
+      <div class="form-group">
+        <label>缺省地址前缀</label>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
           <input type="text" id="newPrefixInput" placeholder="输入前缀地址，如 https://raw.githubusercontent.com/Agedmonk/cfcode/refs/heads/main/">
-          <button id="btnAddPrefix" class="btn-primary" style="white-space:nowrap; padding:9px 14px; font-size:12.5px;">➕ 添加前缀</button>
+          <button id="btnAddPrefix" class="btn-primary" style="white-space:nowrap; padding:8px 14px; font-size:12.5px;">➕ 添加</button>
         </div>
         <div id="prefixListContainer"></div>
       </div>
 
-      <div class="section-card">
+      <div class="section-divider">
         <div class="section-header">
           <h3 class="section-title">⚡ 自动部署设置</h3>
           <span id="autoLastCheckLabel" style="font-size:11.5px; color:#64748b;"></span>
         </div>
-        <div class="auto-settings-grid">
-          <label class="switch-box">
+        <div class="auto-bar">
+          <label class="auto-switch-label">
             <input type="checkbox" id="autoDeployEnabledSwitch">
-            <span>自动部署总开关（开启后按设定频率自动侦测并部署）</span>
+            <span>启用自动部署</span>
           </label>
-          <div>
-            <label style="margin-bottom:4px;">侦测频率（分钟，默认 30）</label>
-            <input type="number" id="autoDetectIntervalInput" min="1" max="10080" value="30" placeholder="30">
-          </div>
-          <button id="btnSaveAutoSettings" type="button" class="btn-save" style="padding:10px 16px; white-space:nowrap;">💾 保存自动部署设置</button>
+          <label class="auto-interval-wrap">
+            <span>侦测频率(分钟):</span>
+            <input type="number" id="autoDetectIntervalInput" min="1" max="10080" value="30">
+          </label>
+          <button id="btnSaveAutoSettings" type="button" class="btn-save" style="padding:8px 14px; font-size:12.5px;">💾 保存</button>
         </div>
       </div>
 
-      <div class="section-card">
+      <div class="section-divider">
         <div class="section-header">
           <h3 class="section-title">📁 项目分组管理</h3>
-          <button id="btnAddProjectGroup" class="btn-primary" style="padding:6px 12px; font-size:12px;">➕ 添加项目分组</button>
+          <button id="btnAddProjectGroup" class="btn-primary" style="padding:6px 12px; font-size:12px;">➕ 添加分组</button>
         </div>
         <div id="projectGroupsList"></div>
       </div>
 
-      <div class="section-card">
+      <div class="section-divider">
         <div class="section-header">
           <h3 class="section-title">🚀 Worker 项目库</h3>
-          <button id="btnAddWorkerProj" class="btn-primary" style="padding:6px 12px; font-size:12px;">➕ 添加 Worker 项目</button>
+          <button id="btnAddWorkerProj" class="btn-primary" style="padding:6px 12px; font-size:12px;">➕ 添加 Worker</button>
         </div>
         <div id="workerProjectsList"></div>
       </div>
 
-      <div class="section-card">
+      <div class="section-divider">
         <div class="section-header">
           <h3 class="section-title">📄 Pages 项目库</h3>
-          <button id="btnAddPageProj" class="btn-primary" style="padding:6px 12px; font-size:12px;">➕ 添加 Pages 项目</button>
+          <button id="btnAddPageProj" class="btn-primary" style="padding:6px 12px; font-size:12px;">➕ 添加 Pages</button>
         </div>
         <div id="pageProjectsList"></div>
       </div>
 
-      <div class="section-card">
+      <div class="section-divider">
         <div class="section-header">
           <h3 class="section-title">🖥️ 服务器管理</h3>
           <button id="btnAddAccount" class="btn-primary" style="padding:6px 12px; font-size:12px;">➕ 添加服务器</button>
@@ -4771,16 +4767,13 @@ function getAccountsPage() {
         <div id="accountList"></div>
       </div>
 
-      <div class="section-card">
-        <h3 class="section-title" style="margin-bottom: 10px;">💾 备份与还原</h3>
-        <div class="button-grid">
-          <button id="btnBackup" class="btn-backup">备份数据</button>
-          <button id="btnRestore" class="btn-restore">还原备份</button>
-          <button id="btnExport" class="btn-export">导出 JSON</button>
-          <button id="btnImport" class="btn-import">导入 JSON</button>
-        </div>
-        <input type="file" id="importFileInput" accept=".json" style="display:none;">
+      <div class="button-grid">
+        <button id="btnBackup" class="btn-backup">备份数据</button>
+        <button id="btnRestore" class="btn-restore">还原备份</button>
+        <button id="btnExport" class="btn-export">导出 JSON</button>
+        <button id="btnImport" class="btn-import">导入 JSON</button>
       </div>
+      <input type="file" id="importFileInput" accept=".json" style="display:none;">
 
       <div style="margin-top: 15px;">
         <textarea id="logOutput" readonly placeholder="操作日志与提示信息..."></textarea>
@@ -5102,7 +5095,7 @@ function getAccountsPage() {
     function renderPrefixList() {
       const container = document.getElementById('prefixListContainer');
       if (!prefixes || prefixes.length === 0) {
-        container.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:6px 0;">暂未添加缺省地址前缀</div>';
+        container.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:4px 0;">暂未添加缺省地址前缀</div>';
         return;
       }
       container.innerHTML = prefixes.map((p, idx) => {
@@ -5212,11 +5205,11 @@ function getAccountsPage() {
 
       document.getElementById(shownContainerId).innerHTML = shownAccs.length
         ? shownAccs.map(makeRow).join('')
-        : '<div style="font-size:12px; color:#94a3b8; padding:6px 0;">暂无“显示”状态的服务器</div>';
+        : '<div style="font-size:12px; color:#94a3b8; padding:4px 0;">暂无“显示”状态的服务器</div>';
 
       document.getElementById(hiddenContainerId).innerHTML = hiddenAccs.length
         ? hiddenAccs.map(makeRow).join('')
-        : '<div style="font-size:12px; color:#94a3b8; padding:6px 0;">暂无“隐藏”状态的服务器</div>';
+        : '<div style="font-size:12px; color:#94a3b8; padding:4px 0;">暂无“隐藏”状态的服务器</div>';
     }
 
     document.querySelectorAll('.bind-srv-sec-hdr').forEach(hdr => {
@@ -5303,6 +5296,7 @@ function getAccountsPage() {
       document.getElementById('grpBindServerBox').style.display = 'none';
       document.getElementById('grpSrvShownBody').classList.remove('active');
       document.getElementById('grpSrvHiddenBody').classList.remove('active');
+      document.querySelectorAll('#grpBindServerBox .b-arrow').forEach(a => a.textContent = '▼');
       renderBindServerAccordion('grpSrvShownBody', 'grpSrvHiddenBody', 'grpSrvShownCount', 'grpSrvHiddenCount', boundSrvSet);
 
       document.getElementById('groupModal').classList.add('active');
@@ -5419,7 +5413,6 @@ function getAccountsPage() {
         proj.envs.forEach(env => addProjEnvRow(env));
       }
 
-      // 绑定分组选项（默认折叠，点击展开）
       const grpBox = document.getElementById('projGroupCheckboxList');
       grpBox.innerHTML = projectGroups.length
         ? projectGroups.map(g => {
@@ -5431,7 +5424,6 @@ function getAccountsPage() {
       document.getElementById('projBindGroupCb').checked = false;
       document.getElementById('projBindGroupBox').style.display = 'none';
 
-      // 绑定服务器选项（默认折叠，点击展开）
       const boundSrvSet = new Set();
       if (proj) {
         accounts.forEach(acc => {
@@ -5443,6 +5435,7 @@ function getAccountsPage() {
       document.getElementById('projBindServerBox').style.display = 'none';
       document.getElementById('projSrvShownBody').classList.remove('active');
       document.getElementById('projSrvHiddenBody').classList.remove('active');
+      document.querySelectorAll('#projBindServerBox .b-arrow').forEach(a => a.textContent = '▼');
       renderBindServerAccordion('projSrvShownBody', 'projSrvHiddenBody', 'projSrvShownCount', 'projSrvHiddenCount', boundSrvSet);
 
       document.getElementById('projectModal').classList.add('active');
