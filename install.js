@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612160046"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612160050"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7370,8 +7370,8 @@ function getRecordsPage() {
         valueText: stringifyFieldValue(v)
       }));
 
-      // 需要移动到“耗时”后、“部署日志”前的字段标签顺序
-      const priorityOrder = ['KV配置', '环境变量项', '环境变量'];
+      // 仅移动“KV配置”和“环境变量项”，不包含“环境变量”
+      const priorityOrder = ['KV配置', '环境变量项'];
       const movedSet = new Set(priorityOrder);
 
       const movedEntries = entries
