@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151642"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612152346"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -63,9 +63,11 @@ export default {
     if (path === "/api/config" && request.method === "POST") return handleSaveConfig(request, env);
 
     // 自动部署设置与规则 API
+    // 自动部署设置与规则 API
     if (path === "/api/autodeploy") {
       if (request.method === "GET") return handleGetAutoDeploy(env);
       if (request.method === "POST") return handleSaveAutoDeployRules(request, env);
+      if (request.method === "DELETE") return handleClearAutoDeployRules(env);
     }
     if (path === "/api/autodeploy/settings" && request.method === "POST") {
       return handleSaveAutoDeploySettings(request, env);
@@ -410,6 +412,25 @@ async function handleSaveAutoDeployRules(request, env) {
     }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
     return new Response(JSON.stringify({ success: false, error: e.message }), { status: 500, headers: { "Content-Type": "application/json" } });
+  }
+}
+
+async function handleClearAutoDeployRules(env) {
+  try {
+    const autoData = await getAutoDeployData(env);
+    autoData.tasks = [];
+    await saveAutoDeployData(env, autoData);
+    return new Response(JSON.stringify({
+      success: true,
+      tasks: [],
+      enabled: autoData.enabled,
+      intervalMinutes: autoData.intervalMinutes
+    }), { headers: { "Content-Type": "application/json" } });
+  } catch (e) {
+    return new Response(JSON.stringify({ success: false, error: e.message }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
+    });
   }
 }
 
@@ -2950,16 +2971,24 @@ function getProjectDeployPage() {
         });
 
         document.querySelectorAll('.pdep-srv-cb').forEach(scb => {
-          scb.addEventListener('change', function () {
-            const nodeEl = this.closest('.proj-node');
-            const status = this.dataset.bindStatus;
-            const allInCard = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb[data-bind-status="' + status + '"]'));
-            const cardAllCb = nodeEl.querySelector('.pdep-card-select-all[data-bind-status="' + status + '"]');
-            if (cardAllCb && allInCard.length > 0) {
-              cardAllCb.checked = allInCard.every(c => c.checked);
-            }
-          });
-        });
+		  scb.addEventListener('change', function () {
+			const nodeEl = this.closest('.proj-node');
+			const status = this.dataset.bindStatus;
+			const allInCard = Array.from(nodeEl.querySelectorAll('.pdep-srv-cb[data-bind-status="' + status + '"]'));
+			const cardAllCb = nodeEl.querySelector('.pdep-card-select-all[data-bind-status="' + status + '"]');
+			if (cardAllCb && allInCard.length > 0) {
+			  cardAllCb.checked = allInCard.every(c => c.checked);
+			}
+			// 勾选任意服务器时，自动勾选当前项目复选框，避免漏选项目导致保存为 0 项
+			if (this.checked && nodeEl) {
+			  const projCb = nodeEl.querySelector('.pdep-proj-cb');
+			  if (projCb && !projCb.checked) {
+				projCb.checked = true;
+				syncSectionCheckbox(projCb.dataset.section);
+			  }
+			}
+		  });
+		});
 
         document.querySelectorAll('.pdep-add-kv').forEach(btn => {
           btn.addEventListener('click', function () {
@@ -3807,6 +3836,148 @@ function getDashboardPage() {
 </body></html>`;
 }
 
+// ==================== 单独部署页面 ====================
+function getSingleDeployPage() {
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>单独部署 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
+    .form-group { margin-bottom: 14px; }
+    label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
+    .radio-group { display: flex; gap: 20px; align-items: center; padding: 4px 0; }
+    .radio-label { display: inline-flex; align-items: center; cursor: pointer; font-size: 13px; margin-bottom: 0; }
+    .env-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+    .env-row input { flex: 2; padding: 8px 10px !important; font-size: 12px !important; }
+    .env-row select { flex: 1; padding: 8px 6px !important; font-size: 12px !important; }
+    .remove-env-btn { background: #ef4444; color: #fff; border: none; border-radius: 6px; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; font-size: 12px; }
+    .remove-env-btn:hover { background: #dc2626; }
+    .add-env-btn { background: #e2e8f0; color: #475569; border: none; border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; }
+    .add-env-btn:hover { background: #cbd5e1; }
+    .cf-monitor-box { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
+    .cf-monitor-box.active { display: block; }
+    .deploy-btn { width: 100%; padding: 12px; font-size: 15px; margin-top: 10px; }
+  </style></head><body>
+  <div class="container">
+    <div class="card">
+      ${renderPageHeader("🚀 单独部署")}
+      <div class="form-group">
+        <label>部署方式</label>
+        <div class="radio-group">
+          <label class="radio-label"><input type="radio" name="deployType" value="worker" checked> Worker</label>
+          <label class="radio-label"><input type="radio" name="deployType" value="pages"> Pages</label>
+        </div>
+      </div>
+      <div class="form-group"><label>Account ID</label><input type="text" id="accountId" placeholder="32位账户 ID" required></div>
+      <div class="form-group">
+        <label>API Token</label>
+        <div class="pwd-wrap">
+          <input type="password" id="apiToken" placeholder="具备编辑权限的 Token" required>
+          <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+        </div>
+      </div>
+      <div class="form-group"><label id="projectNameLabel">Worker 名称</label><input type="text" id="projectName" placeholder="如 my-worker" required></div>
+      <div class="form-group">
+        <label>绑定 KV（可选）</label>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input type="text" id="kvBinding" placeholder="KV 变量名(如KV)" style="flex:2;">
+          <input type="text" id="kvName" placeholder="KV 仓库名" style="flex:2.5;">
+          <select id="kvAction" disabled style="flex:1;"><option value="keep">保留</option><option value="clear">清空</option></select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>环境变量 (ENV)（可选）</label>
+        <div id="singleEnvList"></div>
+        <button type="button" id="addSingleEnvBtn" class="add-env-btn">➕ 添加环境变量</button>
+      </div>
+      <div class="form-group"><label id="sourceUrlLabel">代码源地址（可选）</label><input type="text" id="sourceUrl" placeholder="默认使用预设"></div>
+      <button id="btnDeploy" class="btn-primary deploy-btn">🚀 立即部署</button>
+      <div style="margin-top: 20px;">
+        <div id="cfMonitorBox" class="cf-monitor-box"></div>
+        <textarea id="logOutput" readonly placeholder="部署日志输出..."></textarea>
+      </div>
+      ${renderNavAndFooter("single")}
+    </div>
+  </div>
+
+  ${renderCommonModals()}
+
+  <script>
+    ${GLOBAL_SCRIPT}
+    document.querySelectorAll('input[name="deployType"]').forEach(r => {
+      r.addEventListener('change', e => {
+        const isW = e.target.value === 'worker';
+        document.getElementById('projectNameLabel').textContent = isW ? 'Worker 名称' : 'Pages 项目名称';
+        document.getElementById('projectName').placeholder = isW ? '如 my-worker' : '如 my-pages';
+        document.getElementById('sourceUrlLabel').textContent = isW ? '代码源地址（可选）' : 'ZIP 文件地址（可选）';
+      });
+    });
+
+    const kvInput = document.getElementById('kvName');
+    const kvActionSelect = document.getElementById('kvAction');
+    kvInput.addEventListener('input', () => {
+      kvActionSelect.disabled = !kvInput.value.trim();
+    });
+
+    function addSingleEnvRow(name = '', val = '', action = 'keep') {
+      const list = document.getElementById('singleEnvList');
+      const div = document.createElement('div');
+      div.className = 'env-row';
+      div.innerHTML = '<input type="text" class="e-name" placeholder="变量名(如API_KEY)" value="' + name.replace(/"/g, '&quot;') + '">' +
+                      '<input type="text" class="e-val" placeholder="变量值" value="' + val.replace(/"/g, '&quot;') + '">' +
+                      '<select class="e-act"><option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>同名保留原值</option><option value="replace" ' + (action === 'replace' ? 'selected' : '') + '>同名使用新值</option></select>' +
+                      '<button type="button" class="remove-env-btn" title="删除">✖</button>';
+      div.querySelector('.remove-env-btn').addEventListener('click', () => div.remove());
+      list.appendChild(div);
+    }
+    document.getElementById('addSingleEnvBtn').addEventListener('click', () => addSingleEnvRow());
+
+    document.getElementById('btnDeploy').addEventListener('click', async function() {
+      const btn = this, output = document.getElementById('logOutput'), cfBox = document.getElementById('cfMonitorBox');
+      const type = document.querySelector('input[name="deployType"]:checked').value;
+      const accountId = document.getElementById('accountId').value.trim();
+      const apiToken = document.getElementById('apiToken').value.trim();
+      const kvBinding = document.getElementById('kvBinding').value.trim();
+      const kvName = kvInput.value.trim();
+      const kvAction = kvActionSelect.value;
+      const projectName = document.getElementById('projectName').value.trim();
+      const sourceUrl = document.getElementById('sourceUrl').value.trim();
+
+      const envs = [];
+      document.querySelectorAll('#singleEnvList .env-row').forEach(row => {
+        const name = row.querySelector('.e-name').value.trim();
+        const value = row.querySelector('.e-val').value.trim();
+        const action = row.querySelector('.e-act').value;
+        if (name) envs.push({ name, value, action });
+      });
+
+      if (!accountId || !apiToken || !projectName) return alert('请填写必填字段 (Account ID, API Token, 项目名称)');
+      btn.disabled = true; output.value = '正在提交部署任务...\\n';
+      cfBox.innerHTML = ''; cfBox.classList.remove('active');
+
+      const endpoint = type === 'worker' ? '/api/deploy-worker' : '/api/deploy-pages';
+      const kvs = (kvName || kvBinding) ? [{ binding: kvBinding, name: kvName, action: kvAction }] : [];
+      const payload = type === 'worker'
+        ? { accountId, apiToken, kvBinding, kvName, kvAction, kvs, workerName: projectName, codeUrl: sourceUrl, envs, triggerSource: '单独部署' }
+        : { accountId, apiToken, kvBinding, kvName, kvAction, kvs, projectName, zipUrl: sourceUrl, envs, triggerSource: '单独部署' };
+
+      try {
+        const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const data = await res.json();
+        output.value = (data.logs || []).join('\\n');
+        if (data.success) {
+          output.value += '\\n\\n✅ 任务执行完毕！';
+          const parts = [];
+          if (type === 'worker' && data.cfDomain) parts.push('CF域名: ' + data.cfDomain);
+          if (Array.isArray(data.customDomains) && data.customDomains.length > 0) parts.push('自定义域名: ' + data.customDomains.join(', '));
+          if (parts.length > 0) {
+            cfBox.innerHTML = '<b>🌐 域名状态：</b> ' + parts.join(' | ');
+            cfBox.classList.add('active');
+          }
+        }
+      } catch (err) { output.value = '请求异常: ' + err.message; }
+      finally { btn.disabled = false; output.scrollTop = output.scrollHeight; }
+    });
+  </script>
+</body></html>`;
+}
+
 // ==================== 自动部署页面（/autodeploy） ====================
 function getAutoDeployPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>自动部署 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
@@ -4482,148 +4653,55 @@ function getAutoDeployPage() {
   </script>
 </body></html>`;
 }
-// ==================== 单独部署页面 ====================
-function getSingleDeployPage() {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>单独部署 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
-    .form-group { margin-bottom: 14px; }
-    label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
-    .radio-group { display: flex; gap: 20px; align-items: center; padding: 4px 0; }
-    .radio-label { display: inline-flex; align-items: center; cursor: pointer; font-size: 13px; margin-bottom: 0; }
-    .env-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
-    .env-row input { flex: 2; padding: 8px 10px !important; font-size: 12px !important; }
-    .env-row select { flex: 1; padding: 8px 6px !important; font-size: 12px !important; }
-    .remove-env-btn { background: #ef4444; color: #fff; border: none; border-radius: 6px; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; font-size: 12px; }
-    .remove-env-btn:hover { background: #dc2626; }
-    .add-env-btn { background: #e2e8f0; color: #475569; border: none; border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; }
-    .add-env-btn:hover { background: #cbd5e1; }
-    .cf-monitor-box { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
-    .cf-monitor-box.active { display: block; }
-    .deploy-btn { width: 100%; padding: 12px; font-size: 15px; margin-top: 10px; }
-  </style></head><body>
-  <div class="container">
-    <div class="card">
-      ${renderPageHeader("🚀 单独部署")}
-      <div class="form-group">
-        <label>部署方式</label>
-        <div class="radio-group">
-          <label class="radio-label"><input type="radio" name="deployType" value="worker" checked> Worker</label>
-          <label class="radio-label"><input type="radio" name="deployType" value="pages"> Pages</label>
-        </div>
-      </div>
-      <div class="form-group"><label>Account ID</label><input type="text" id="accountId" placeholder="32位账户 ID" required></div>
-      <div class="form-group">
-        <label>API Token</label>
-        <div class="pwd-wrap">
-          <input type="password" id="apiToken" placeholder="具备编辑权限的 Token" required>
-          <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
-        </div>
-      </div>
-      <div class="form-group"><label id="projectNameLabel">Worker 名称</label><input type="text" id="projectName" placeholder="如 my-worker" required></div>
-      <div class="form-group">
-        <label>绑定 KV（可选）</label>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <input type="text" id="kvBinding" placeholder="KV 变量名(如KV)" style="flex:2;">
-          <input type="text" id="kvName" placeholder="KV 仓库名" style="flex:2.5;">
-          <select id="kvAction" disabled style="flex:1;"><option value="keep">保留</option><option value="clear">清空</option></select>
-        </div>
-      </div>
-      <div class="form-group">
-        <label>环境变量 (ENV)（可选）</label>
-        <div id="singleEnvList"></div>
-        <button type="button" id="addSingleEnvBtn" class="add-env-btn">➕ 添加环境变量</button>
-      </div>
-      <div class="form-group"><label id="sourceUrlLabel">代码源地址（可选）</label><input type="text" id="sourceUrl" placeholder="默认使用预设"></div>
-      <button id="btnDeploy" class="btn-primary deploy-btn">🚀 立即部署</button>
-      <div style="margin-top: 20px;">
-        <div id="cfMonitorBox" class="cf-monitor-box"></div>
-        <textarea id="logOutput" readonly placeholder="部署日志输出..."></textarea>
-      </div>
-      ${renderNavAndFooter("single")}
-    </div>
-  </div>
 
-  ${renderCommonModals()}
 
-  <script>
-    ${GLOBAL_SCRIPT}
-    document.querySelectorAll('input[name="deployType"]').forEach(r => {
-      r.addEventListener('change', e => {
-        const isW = e.target.value === 'worker';
-        document.getElementById('projectNameLabel').textContent = isW ? 'Worker 名称' : 'Pages 项目名称';
-        document.getElementById('projectName').placeholder = isW ? '如 my-worker' : '如 my-pages';
-        document.getElementById('sourceUrlLabel').textContent = isW ? '代码源地址（可选）' : 'ZIP 文件地址（可选）';
-      });
-    });
+// ==================== 系统设置页面（原“账户管理”） ====================
 
-    const kvInput = document.getElementById('kvName');
-    const kvActionSelect = document.getElementById('kvAction');
-    kvInput.addEventListener('input', () => {
-      kvActionSelect.disabled = !kvInput.value.trim();
-    });
+與 Gemini 對話
+在系统设置，自动部署卡片内，增加“清除全部计划”深黄色按钮，点击后变成警示红色，文字变为“确认清除”。再次点击后，清除自动部署页面所“设置自动部署”按钮所作出的部署计划。
 
-    function addSingleEnvRow(name = '', val = '', action = 'keep') {
-      const list = document.getElementById('singleEnvList');
-      const div = document.createElement('div');
-      div.className = 'env-row';
-      div.innerHTML = '<input type="text" class="e-name" placeholder="变量名(如API_KEY)" value="' + name.replace(/"/g, '&quot;') + '">' +
-                      '<input type="text" class="e-val" placeholder="变量值" value="' + val.replace(/"/g, '&quot;') + '">' +
-                      '<select class="e-act"><option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>同名保留原值</option><option value="replace" ' + (action === 'replace' ? 'selected' : '') + '>同名使用新值</option></select>' +
-                      '<button type="button" class="remove-env-btn" title="删除">✖</button>';
-      div.querySelector('.remove-env-btn').addEventListener('click', () => div.remove());
-      list.appendChild(div);
+请将修改的代码函数输出给我。
+
+已为你完成修改：在 系统设置 → 自动部署设置 卡片中新增了“清除全部计划”按钮，并实现了首次点击变警示红并显示“确认清除”、再次点击清空自动部署计划的二次确认交互。   
+Cloudflare自动部署.js
+
+修改说明
+后端接口：新增 DELETE /api/autodeploy 路由与 handleClearAutoDeployRules(env) 函数，清空 KV 中 auto_deploy_config 下的 tasks 部署计划（同时保留原有开关与侦测频率设置）。
+
+前端交互：在 getAccountsPage() 的自动部署设置卡片中添加深黄色按钮（#d97706），首次点击切换为红色警示态（#ef4444，文案变为 ⚠️ 确认清除），若在一段时间内未再次点击会自动恢复原状态，防止误触。
+
+
+Cloudflare自动部署.js
+修改后的代码函数
+1. fetch 路由与 handleClearAutoDeployRules
+JavaScript
+    // 自动部署设置与规则 API
+    if (path === "/api/autodeploy") {
+      if (request.method === "GET") return handleGetAutoDeploy(env);
+      if (request.method === "POST") return handleSaveAutoDeployRules(request, env);
+      if (request.method === "DELETE") return handleClearAutoDeployRules(env);
     }
-    document.getElementById('addSingleEnvBtn').addEventListener('click', () => addSingleEnvRow());
-
-    document.getElementById('btnDeploy').addEventListener('click', async function() {
-      const btn = this, output = document.getElementById('logOutput'), cfBox = document.getElementById('cfMonitorBox');
-      const type = document.querySelector('input[name="deployType"]:checked').value;
-      const accountId = document.getElementById('accountId').value.trim();
-      const apiToken = document.getElementById('apiToken').value.trim();
-      const kvBinding = document.getElementById('kvBinding').value.trim();
-      const kvName = kvInput.value.trim();
-      const kvAction = kvActionSelect.value;
-      const projectName = document.getElementById('projectName').value.trim();
-      const sourceUrl = document.getElementById('sourceUrl').value.trim();
-
-      const envs = [];
-      document.querySelectorAll('#singleEnvList .env-row').forEach(row => {
-        const name = row.querySelector('.e-name').value.trim();
-        const value = row.querySelector('.e-val').value.trim();
-        const action = row.querySelector('.e-act').value;
-        if (name) envs.push({ name, value, action });
-      });
-
-      if (!accountId || !apiToken || !projectName) return alert('请填写必填字段 (Account ID, API Token, 项目名称)');
-      btn.disabled = true; output.value = '正在提交部署任务...\\n';
-      cfBox.innerHTML = ''; cfBox.classList.remove('active');
-
-      const endpoint = type === 'worker' ? '/api/deploy-worker' : '/api/deploy-pages';
-      const kvs = (kvName || kvBinding) ? [{ binding: kvBinding, name: kvName, action: kvAction }] : [];
-      const payload = type === 'worker'
-        ? { accountId, apiToken, kvBinding, kvName, kvAction, kvs, workerName: projectName, codeUrl: sourceUrl, envs, triggerSource: '单独部署' }
-        : { accountId, apiToken, kvBinding, kvName, kvAction, kvs, projectName, zipUrl: sourceUrl, envs, triggerSource: '单独部署' };
-
-      try {
-        const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-        const data = await res.json();
-        output.value = (data.logs || []).join('\\n');
-        if (data.success) {
-          output.value += '\\n\\n✅ 任务执行完毕！';
-          const parts = [];
-          if (type === 'worker' && data.cfDomain) parts.push('CF域名: ' + data.cfDomain);
-          if (Array.isArray(data.customDomains) && data.customDomains.length > 0) parts.push('自定义域名: ' + data.customDomains.join(', '));
-          if (parts.length > 0) {
-            cfBox.innerHTML = '<b>🌐 域名状态：</b> ' + parts.join(' | ');
-            cfBox.classList.add('active');
-          }
-        }
-      } catch (err) { output.value = '请求异常: ' + err.message; }
-      finally { btn.disabled = false; output.scrollTop = output.scrollHeight; }
+JavaScript
+async function handleClearAutoDeployRules(env) {
+  try {
+    const autoData = await getAutoDeployData(env);
+    autoData.tasks = [];
+    await saveAutoDeployData(env, autoData);
+    return new Response(JSON.stringify({
+      success: true,
+      tasks: [],
+      enabled: autoData.enabled,
+      intervalMinutes: autoData.intervalMinutes
+    }), { headers: { "Content-Type": "application/json" } });
+  } catch (e) {
+    return new Response(JSON.stringify({ success: false, error: e.message }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
     });
-  </script>
-</body></html>`;
+  }
 }
-
+2. getAccountsPage()
+JavaScript
 // ==================== 系统设置页面（原“账户管理”） ====================
 function getAccountsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${GLOBAL_STYLE}
@@ -4679,7 +4757,6 @@ function getAccountsPage() {
     .bound-chip .unbind-x:hover { color: #b91c1c; }
 
     .att-grp-block { border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; background: #fff; overflow: hidden; }
-    .att-grp-block:last-child { margin-bottom: 0; }
     .att-grp-header { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: #f1f5f9; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #334155; user-select: none; }
     .att-grp-body { display: none; padding: 8px 10px; border-top: 1px solid #e2e8f0; background: #fafbfc; }
     .att-grp-body.active { display: block; }
@@ -4697,7 +4774,6 @@ function getAccountsPage() {
     .attach-item { display: flex; align-items: center; font-size: 13px; color: #334155; cursor: pointer; padding: 4px 6px; border-radius: 4px; background: #fff; border: 1px solid #eaedf1; }
     .attach-item:hover { border-color: var(--primary); }
 
-    /* 绑定服务器上下分区折叠卡片（默认缩起，点击展开） */
     .srv-bind-card { border: 1px solid #e2e8f0; border-radius: 8px; background: #fafbfc; overflow: hidden; margin-top: 8px; }
     .srv-bind-card.active { display: block; }
     .srv-bind-half { border-bottom: 1px dashed #cbd5e1; }
@@ -4714,17 +4790,20 @@ function getAccountsPage() {
     .auto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
     .auto-interval-box { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; margin: 0; white-space: nowrap; flex-shrink: 0; min-width: 195px; }
     .auto-interval-box input[type="number"] { width: 86px; padding: 7px 8px; font-size: 13px; background: #fff; }
+    .auto-btn-group { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn-clear-plans { background: #d97706; color: #fff; padding: 7px 14px; font-size: 12.5px; }
+    .btn-clear-plans:hover { background: #b45309; transform: translateY(-1px); }
+    .btn-clear-plans.confirm-danger { background: #ef4444; color: #fff; }
+    .btn-clear-plans.confirm-danger:hover { background: #dc2626; transform: translateY(-1px); }
 
     .form-group { margin-bottom: 12px; }
     label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
     .add-btn { background: #e2e8f0; color: #475569; padding: 8px 12px; font-size: 13px; margin-top: 4px; }
     .add-btn:hover { background: #cbd5e1; }
 
-    /* 组标识与组说明平分宽度（不收起） */
     .id-desc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }
     @media (max-width: 600px) { .id-desc-grid { grid-template-columns: 1fr; } }
 
-    /* 弹窗内折叠区块（默认收起） */
     .sub-collapse { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; background: #fff; overflow: hidden; }
     .sub-collapse-header { background: #f8fafc; padding: 10px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; color: #1e293b; user-select: none; }
     .sub-collapse-header:hover { background: #f1f5f9; }
@@ -4828,9 +4907,12 @@ function getAccountsPage() {
                 <input type="number" id="autoDetectIntervalInput" min="1" max="10080" value="30">
               </label>
             </div>
-            <button id="btnSaveAutoSettings" type="button" class="btn-primary" style="padding: 7px 14px; font-size: 12.5px;">💾 保存设置</button>
+            <div class="auto-btn-group">
+              <button id="btnSaveAutoSettings" type="button" class="btn-primary" style="padding: 7px 14px; font-size: 12.5px;">💾 保存设置</button>
+              <button id="btnClearAutoPlans" type="button" class="btn-clear-plans">🗑️ 清除全部计划</button>
+            </div>
           </div>
-          <p id="autoLastCheckText" style="font-size:12px; color:#94a3b8; margin-top:8px; line-height:1.5;">
+          <p id="autoLastCheckText" style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
             开启后将按设定频率自动侦测源变动并触发部署；默认侦测频率为 30 分钟。
           </p>
         </div>
@@ -6914,6 +6996,51 @@ function getAccountsPage() {
     });
 
     loadAccounts();
+    
+    (function bindClearAutoPlansBtn() {
+      const clearBtn = document.getElementById('btnClearAutoPlans');
+      if (!clearBtn) return;
+      let armed = false;
+      let resetTimer = null;
+
+      function resetClearButton() {
+        armed = false;
+        clearBtn.classList.remove('confirm-danger');
+        clearBtn.textContent = '🗑️ 清除全部计划';
+        if (resetTimer) {
+          clearTimeout(resetTimer);
+          resetTimer = null;
+        }
+      }
+
+      clearBtn.addEventListener('click', async function (e) {
+        e.stopPropagation();
+        if (!armed) {
+          armed = true;
+          clearBtn.classList.add('confirm-danger');
+          clearBtn.textContent = '确认清除';
+          resetTimer = setTimeout(resetClearButton, 5000);
+          return;
+        }
+
+        clearBtn.disabled = true;
+        try {
+          const res = await fetch('/api/autodeploy', { method: 'DELETE' });
+          const data = await res.json();
+          if (data.success) {
+            alert('✅ 已清除全部自动部署计划！');
+          } else {
+            alert('❌ 清除失败: ' + (data.error || '未知错误'));
+          }
+        } catch (err) {
+          alert('❌ 请求异常: ' + err.message);
+        } finally {
+          clearBtn.disabled = false;
+          resetClearButton();
+        }
+      });
+    })();
+    
   </script>
 </body></html>`;
 }
