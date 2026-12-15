@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151702"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151705"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4089,16 +4089,14 @@ function getAutoDeployPage() {
         return div.innerHTML;
       }
 
-      function renderStatusBanner(errMsg = '') {
+      function renderStatusBanner() {
         const banner = document.getElementById('autoStatusBanner');
         const pill = autoConfig.enabled
           ? '<span class="status-pill-on">● 全局自动部署：已开启</span>'
           : '<span class="status-pill-off">○ 全局自动部署：已关闭</span>';
         const freqText = '侦测频率：<b>' + (autoConfig.intervalMinutes || 30) + '</b> 分钟';
         const savedCount = '已配置规则：<b>' + ((autoConfig.tasks || []).length) + '</b> 项';
-        const lastCheck = errMsg
-          ? ('<span style="color:#dc2626;">状态加载异常：' + escapeHtml(errMsg) + '</span>')
-          : (autoConfig.lastCheckTimeStr ? ('上次侦测：' + escapeHtml(autoConfig.lastCheckTimeStr)) : '尚未执行过侦测');
+        const lastCheck = autoConfig.lastCheckTimeStr ? ('上次侦测：' + escapeHtml(autoConfig.lastCheckTimeStr)) : '尚未执行过侦测';
         banner.innerHTML =
           '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' + pill + '<span>' + freqText + '</span><span>' + savedCount + '</span></div>' +
           '<div style="color:#64748b; font-size:12px;">' + lastCheck + '</div>';
@@ -4412,13 +4410,6 @@ function getAutoDeployPage() {
             nodeEl.querySelectorAll('.pdep-srv-cb[data-bind-status="' + status + '"]').forEach(scb => {
               scb.checked = this.checked;
             });
-            if (this.checked && nodeEl) {
-              const projCb = nodeEl.querySelector('.pdep-proj-cb');
-              if (projCb && !projCb.checked) {
-                projCb.checked = true;
-                syncSectionCheckbox(projCb.dataset.section);
-              }
-            }
           });
         });
 
@@ -4430,13 +4421,6 @@ function getAutoDeployPage() {
             const cardAllCb = nodeEl.querySelector('.pdep-card-select-all[data-bind-status="' + status + '"]');
             if (cardAllCb && allInCard.length > 0) {
               cardAllCb.checked = allInCard.every(c => c.checked);
-            }
-            if (this.checked && nodeEl) {
-              const projCb = nodeEl.querySelector('.pdep-proj-cb');
-              if (projCb && !projCb.checked) {
-                projCb.checked = true;
-                syncSectionCheckbox(projCb.dataset.section);
-              }
             }
           });
         });
@@ -4529,14 +4513,8 @@ function getAutoDeployPage() {
         const output = document.getElementById('logOutput');
         const checkedProjCbs = Array.from(document.querySelectorAll('.pdep-proj-cb:checked'));
 
-        if (checkedProjCbs.length === 0) {
-          alert('请先勾选至少一个项目，并在该项目下勾选目标服务器');
-          return;
-        }
-
         const tasks = [];
         const seenProj = new Set();
-        const noServerProjs = [];
 
         for (const pcb of checkedProjCbs) {
           const type = pcb.dataset.type;
@@ -4553,9 +4531,9 @@ function getAutoDeployPage() {
           const accIdentifiers = [];
           const seenAcc = new Set();
           checkedSrvCbs.forEach(scb => {
-            const accIdx = parseInt(scb.dataset.accIdx, 10);
+            const accIdx = parseInt(scb.dataset.accIdx);
             const acc = allAccounts[accIdx];
-            if (!acc || !acc.identifier || seenAcc.has(acc.identifier)) return;
+            if (!acc || seenAcc.has(acc.identifier)) return;
             seenAcc.add(acc.identifier);
             accIdentifiers.push(acc.identifier);
           });
@@ -4574,14 +4552,7 @@ function getAutoDeployPage() {
               codeUrl: editedProj.codeUrl,
               accountIdentifiers: accIdentifiers
             });
-          } else {
-            noServerProjs.push(editedProj.name || projId);
           }
-        }
-
-        if (noServerProjs.length > 0) {
-          alert('以下已勾选项目未勾选服务器，请至少勾选一台服务器后再保存：\n' + noServerProjs.join('、'));
-          return;
         }
 
         btn.disabled = true;
@@ -4594,7 +4565,7 @@ function getAutoDeployPage() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tasks })
           });
-          const data = await res.json().catch(() => ({}));
+          const data = await res.json();
           if (data.success) {
             autoConfig.enabled = data.enabled === true;
             autoConfig.intervalMinutes = data.intervalMinutes || 30;
@@ -4623,7 +4594,7 @@ function getAutoDeployPage() {
         output.scrollTop = output.scrollHeight;
         try {
           const res = await fetch('/api/autodeploy/run', { method: 'POST' });
-          const data = await res.json().catch(() => ({}));
+          const data = await res.json();
           output.value += (data.logs || []).join('\\n') + '\\n';
           await initAutoDeployPage();
         } catch (err) {
@@ -4635,47 +4606,24 @@ function getAutoDeployPage() {
       });
 
       async function initAutoDeployPage() {
-        let errMsg = '';
-        try {
-          const [accRes, autoRes] = await Promise.all([
-            fetch('/api/accounts').catch(e => ({ ok: false, statusText: e.message })),
-            fetch('/api/autodeploy').catch(e => ({ ok: false, statusText: e.message }))
-          ]);
-
-          if (accRes && accRes.ok) {
-            const accData = await accRes.json().catch(() => ({}));
-            if (accData && accData.success) {
-              allAccounts = accData.accounts || [];
-              allWorkerProjects = accData.workerProjects || [];
-              allPageProjects = accData.pageProjects || [];
-              allProjectGroups = Array.isArray(accData.projectGroups) ? accData.projectGroups : [];
-            } else if (accData && accData.error) {
-              errMsg = accData.error;
-            }
-          } else if (accRes) {
-            errMsg = accRes.statusText || ('HTTP ' + accRes.status);
-          }
-
-          if (autoRes && autoRes.ok) {
-            const autoData = await autoRes.json().catch(() => ({}));
-            if (autoData && autoData.success) {
-              autoConfig = {
-                enabled: autoData.enabled === true,
-                intervalMinutes: autoData.intervalMinutes || 30,
-                lastCheckTimeStr: autoData.lastCheckTimeStr || '',
-                tasks: Array.isArray(autoData.tasks) ? autoData.tasks : []
-              };
-            } else if (autoData && autoData.error) {
-              errMsg = autoData.error;
-            }
-          } else if (autoRes && !errMsg) {
-            errMsg = autoRes.statusText || ('HTTP ' + autoRes.status);
-          }
-        } catch (err) {
-          errMsg = err.message || '加载失败';
+        const [accRes, autoRes] = await Promise.all([fetch('/api/accounts'), fetch('/api/autodeploy')]);
+        const accData = await accRes.json();
+        const autoData = await autoRes.json();
+        if (accData.success) {
+          allAccounts = accData.accounts || [];
+          allWorkerProjects = accData.workerProjects || [];
+          allPageProjects = accData.pageProjects || [];
+          allProjectGroups = Array.isArray(accData.projectGroups) ? accData.projectGroups : [];
         }
-
-        renderStatusBanner(errMsg);
+        if (autoData.success) {
+          autoConfig = {
+            enabled: autoData.enabled === true,
+            intervalMinutes: autoData.intervalMinutes || 30,
+            lastCheckTimeStr: autoData.lastCheckTimeStr || '',
+            tasks: Array.isArray(autoData.tasks) ? autoData.tasks : []
+          };
+        }
+        renderStatusBanner();
         renderSections();
       }
 
