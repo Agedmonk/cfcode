@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151552"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151608"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -6921,30 +6921,35 @@ function getAccountsPage() {
 // ==================== 部署记录页面 ====================
 function getRecordsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
-    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-    .filter-group { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-    .filter-group input { width: 150px; min-width: 110px; padding: 7px 9px; font-size: 12.5px; background: #fff; }
-    .filter-group select { width: 102px; min-width: 92px; padding: 7px 8px; font-size: 12.5px; background: #fff; }
-    .filter-group button { padding: 7px 10px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
-    .export-group { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
-    .export-group button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
-    @media (max-width: 640px) {
-      .toolbar-row { flex-wrap: wrap; }
-      .filter-group { width: 100%; flex-wrap: wrap; }
-      .filter-group input { flex: 1; width: auto; }
-      .export-group { width: 100%; justify-content: flex-end; }
+    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .filter-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
+    .filter-group input { width: 170px; min-width: 130px; padding: 7px 10px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
+    .filter-group select { width: 112px; min-width: 96px; padding: 7px 8px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
+    .filter-group button { height: 34px; padding: 0 12px; font-size: 12px; white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+
+    .export-group { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; flex-shrink: 0; }
+    .export-group button { height: 34px; padding: 0 12px; font-size: 12px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
+
+    .page-size-bar { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 2px; height: 34px; box-sizing: border-box; flex-shrink: 0; }
+    .page-size-btn { height: 28px; line-height: 28px; padding: 0 8px; margin: 0; font-size: 11.5px; background: transparent; color: #475569; border: none; border-radius: 6px; white-space: nowrap; cursor: pointer; transition: 0.15s; box-shadow: none; }
+    .page-size-btn:hover { background: #eef2ff; color: var(--primary); }
+    .page-size-btn.active { background: var(--primary); color: #fff; font-weight: 600; }
+
+    @media (max-width: 768px) {
+      .toolbar-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .filter-group { width: 100%; flex-wrap: wrap; gap: 6px; }
+      .filter-group input { flex: 1 1 160px; width: auto; }
+      .filter-group select { flex: 0 0 104px; }
+      .page-size-bar { width: 100%; justify-content: space-between; overflow-x: auto; }
+      .page-size-btn { flex: 1; text-align: center; padding: 0 4px; }
+      .export-group { width: 100%; justify-content: flex-end; gap: 6px; }
     }
 
-    .page-size-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-    .page-size-btn { padding: 5px 8px; font-size: 11.5px; background: #fff; color: #475569; border: 1px solid var(--border); border-radius: 6px; white-space: nowrap; cursor: pointer; transition: 0.15s; }
-    .page-size-btn:hover { border-color: var(--primary); color: var(--primary); }
-    .page-size-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-
-    .pagination-bar { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
-    .pagination-bar button { padding: 6px 12px; font-size: 12px; background: #fff; color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; transition: 0.15s; }
-    .pagination-bar button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
-    .pagination-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
-    .pagination-info { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+    .pagination-bar { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid #f1f5f9; }
+    .pagination-bar button { height: 30px; line-height: 1; padding: 0 11px; margin: 0; font-size: 12px; background: #fff; color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; transition: 0.15s; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+    .pagination-bar button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); background: #fff7ed; }
+    .pagination-bar button:disabled { opacity: 0.42; cursor: not-allowed; }
+    .pagination-info { font-size: 12px; color: #64748b; padding: 0 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
     .record-list { display: flex; flex-direction: column; gap: 8px; }
     .record-item { border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
@@ -7031,9 +7036,11 @@ function getRecordsPage() {
       id: '记录ID',
       key: '记录标识',
       seq: '序号',
+      index: '序号',
       time: '部署时间',
       deployedAt: '部署时间',
       createdAt: '创建时间',
+      updatedAt: '更新时间',
       timestamp: '时间戳',
       projectName: '项目名称',
       project: '项目名称',
@@ -7045,44 +7052,135 @@ function getRecordsPage() {
       identifier: '服务器',
       account: '服务器',
       server: '服务器',
+      groupName: '服务器组',
       accountId: '服务器ID',
       status: '状态',
       state: '状态',
       result: '结果',
+      success: '是否成功',
       statusText: '状态说明',
       method: '方式',
       mode: '方式',
       deployType: '部署方式',
-      kvs: 'KV',
-      kv: 'KV',
+      kvs: 'KV配置',
+      kv: 'KV配置',
+      kvItems: 'KV配置',
+      kvList: 'KV配置',
+      kvConfig: 'KV配置',
       kvBindings: 'KV绑定',
       kvBinding: 'KV变量',
       kvName: 'KV仓库',
-      envs: 'ENV',
-      env: 'ENV',
+      kvAction: 'KV处理方式',
+      envs: '环境变量',
+      env: '环境变量',
+      envList: '环境变量',
       envVars: '环境变量',
+      variables: '环境变量',
       customDomains: '自定义域名',
+      customDomain: '自定义域名',
       selectedDomains: '已选域名',
       domain: '域名',
       domains: '域名列表',
       cfDomain: 'CF域名',
+      cfDomains: 'CF域名',
+      workersDev: 'workers.dev域名',
       subdomain: '子域名',
       codeUrl: '代码源',
       url: '地址',
+      sourceUrl: '源地址',
+      zipUrl: '压缩包地址',
+      scriptUrl: '脚本地址',
+      prefix: '缺省前缀',
+      defaultPrefix: '缺省前缀',
       message: '详情/消息',
       msg: '详情/消息',
       error: '错误信息',
+      errorMsg: '错误信息',
+      errMsg: '错误信息',
+      reason: '原因说明',
       log: '部署日志',
       logs: '部署日志',
+      output: '输出日志',
       details: '详细信息',
-      duration: '耗时'
+      detail: '详细信息',
+      duration: '耗时',
+      costTime: '耗时',
+      elapsed: '耗时',
+      raw: '原始数据'
+    };
+
+    const WORD_LABEL_MAP = {
+      kv: 'KV',
+      kvs: 'KV配置',
+      items: '项',
+      list: '列表',
+      config: '配置',
+      binding: '绑定',
+      bindings: '绑定',
+      env: '环境变量',
+      envs: '环境变量',
+      var: '变量',
+      vars: '变量',
+      domain: '域名',
+      domains: '域名',
+      custom: '自定义',
+      selected: '已选',
+      sub: '子',
+      project: '项目',
+      worker: 'Worker',
+      page: 'Pages',
+      pages: 'Pages',
+      server: '服务器',
+      account: '账户',
+      group: '分组',
+      status: '状态',
+      state: '状态',
+      result: '结果',
+      success: '成功',
+      error: '错误',
+      err: '错误',
+      msg: '消息',
+      message: '消息',
+      log: '日志',
+      logs: '日志',
+      time: '时间',
+      date: '日期',
+      created: '创建',
+      updated: '更新',
+      deploy: '部署',
+      deployed: '已部署',
+      method: '方式',
+      mode: '模式',
+      type: '类型',
+      name: '名称',
+      id: 'ID',
+      key: '标识',
+      url: '地址',
+      code: '代码',
+      detail: '详情',
+      details: '详情',
+      duration: '耗时',
+      raw: '原始'
     };
 
     function toChineseFieldName(key) {
-      if (FIELD_LABEL_MAP[key]) return FIELD_LABEL_MAP[key];
-      const lower = String(key).toLowerCase();
+      if (key == null) return '未知字段';
+      const rawKey = String(key).trim();
+      if (!rawKey) return '未知字段';
+      if (FIELD_LABEL_MAP[rawKey]) return FIELD_LABEL_MAP[rawKey];
+      const lower = rawKey.toLowerCase();
       if (FIELD_LABEL_MAP[lower]) return FIELD_LABEL_MAP[lower];
-      return String(key);
+
+      const tokens = rawKey
+        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        .replace(/[^a-zA-Z0-9\u4e00-\u9fa5]+/g, '_')
+        .split('_')
+        .filter(Boolean);
+
+      if (tokens.length > 0 && tokens.every(t => WORD_LABEL_MAP[t.toLowerCase()] || /[\u4e00-\u9fa5]/.test(t))) {
+        return tokens.map(t => WORD_LABEL_MAP[t.toLowerCase()] || t).join('');
+      }
+      return rawKey;
     }
 
     function escapeRecHtml(text) {
@@ -7405,7 +7503,7 @@ function getRecordsPage() {
           if (row[cnLabel] === undefined || cnLabel === '序号') {
             row[cnLabel] = valText;
           } else {
-            row[cnLabel + '(' + k + ')'] = valText;
+            row[cnLabel + '·' + (idx + 1)] = valText;
           }
         });
         return row;
