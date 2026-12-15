@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151728"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151729"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4055,12 +4055,10 @@ function getAutoDeployPage() {
 
       <div id="projectGroupsContainer"></div>
 
-      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:14px;">
-		<button id="btnSetAutoDeploy" class="btn btn-primary">⚙️ 设置自动部署</button>
-		<button id="btnClearAllAutoDeploy" class="btn btn-outline" type="button">🧹 全部取消勾选</button>
-		<button id="btnRunAutoNow" class="btn btn-secondary" type="button">🔍 立即侦测一次</button>
-		<span id="autoDeployStatusText" style="font-size:13px; color:#64748b;"></span>
-	  </div>
+      <div class="btn-row-auto">
+        <button id="btnSetAutoDeploy" class="btn-primary deploy-btn">⚙️ 设置自动部署</button>
+        <button id="btnRunAutoNow" type="button" class="run-now-btn">🔍 立即侦测一次</button>
+      </div>
 
       <div style="margin-top: 15px;">
         <label style="display:block; font-size:13px; font-weight:500; margin-bottom:6px; color:#475569;">自动部署日志</label>
