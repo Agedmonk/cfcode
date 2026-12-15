@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612152303"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612152309"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4618,23 +4618,54 @@ function getAutoDeployPage() {
       });
 
       async function initAutoDeployPage() {
-        const [accRes, autoRes] = await Promise.all([fetch('/api/accounts'), fetch('/api/autodeploy')]);
-        const accData = await accRes.json();
-        const autoData = await autoRes.json();
-        if (accData.success) {
-          allAccounts = accData.accounts || [];
-          allWorkerProjects = accData.workerProjects || [];
-          allPageProjects = accData.pageProjects || [];
-          allProjectGroups = Array.isArray(accData.projectGroups) ? accData.projectGroups : [];
+        const output = document.getElementById('logOutput');
+        try {
+          const [accRes, autoRes] = await Promise.all([
+            fetch('/api/accounts'),
+            fetch('/api/autodeploy')
+          ]);
+
+          if (!accRes.ok) {
+            throw new Error('加载账户/项目配置失败: HTTP ' + accRes.status);
+          }
+          if (!autoRes.ok) {
+            throw new Error('加载自动部署配置失败: HTTP ' + autoRes.status);
+          }
+
+          const accData = await accRes.json();
+          const autoData = await autoRes.json();
+
+          if (accData && accData.success) {
+            allAccounts = Array.isArray(accData.accounts) ? accData.accounts : [];
+            allWorkerProjects = Array.isArray(accData.workerProjects) ? accData.workerProjects : [];
+            allPageProjects = Array.isArray(accData.pageProjects) ? accData.pageProjects : [];
+            allProjectGroups = Array.isArray(accData.projectGroups) ? accData.projectGroups : [];
+          } else {
+            throw new Error((accData && accData.error) || '账户接口返回异常');
+          }
+
+          if (autoData && autoData.success) {
+            autoConfig = {
+              enabled: autoData.enabled === true,
+              intervalMinutes: parseInt(autoData.intervalMinutes, 10) || 30,
+              lastCheckTimeStr: String(autoData.lastCheckTimeStr || ''),
+              tasks: Array.isArray(autoData.tasks) ? autoData.tasks : []
+            };
+          } else {
+            throw new Error((autoData && autoData.error) || '自动部署接口返回异常');
+          }
+        } catch (err) {
+          const banner = document.getElementById('autoStatusBanner');
+          if (banner) {
+            banner.innerHTML = '<div style="color:#b91c1c; font-weight:500;">⚠️ 自动部署状态加载失败：' + escapeHtml(err.message || String(err)) + '</div>';
+          }
+          if (output) {
+            output.value += '[加载异常] ' + (err.message || String(err)) + '\n';
+            output.scrollTop = output.scrollHeight;
+          }
+          return;
         }
-        if (autoData.success) {
-          autoConfig = {
-            enabled: autoData.enabled === true,
-            intervalMinutes: autoData.intervalMinutes || 30,
-            lastCheckTimeStr: autoData.lastCheckTimeStr || '',
-            tasks: Array.isArray(autoData.tasks) ? autoData.tasks : []
-          };
-        }
+
         renderStatusBanner();
         renderSections();
       }
