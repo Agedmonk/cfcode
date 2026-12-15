@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151633"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151642"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4712,7 +4712,7 @@ function getAccountsPage() {
 
     .auto-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; }
     .auto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
-    .auto-interval-box { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #475569; margin: 0; }
+    .auto-interval-box { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; margin: 0; white-space: nowrap; flex-shrink: 0; min-width: 195px; }
     .auto-interval-box input[type="number"] { width: 86px; padding: 7px 8px; font-size: 13px; background: #fff; }
 
     .form-group { margin-bottom: 12px; }
