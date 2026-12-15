@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612152349"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612152356"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4862,7 +4862,7 @@ function getAccountsPage() {
             </div>
             <div class="auto-btn-group">
               <button id="btnSaveAutoSettings" type="button" class="btn-primary" style="padding: 7px 14px; font-size: 12.5px;">💾 保存设置</button>
-              <button id="btnClearAutoPlans" type="button" class="btn-clear-plans">🗑️ 清除全部计划</button>
+              <button id="btnClearAutoPlans" type="button" class="btn-clear-plans">🗑 清空计划</button>
             </div>
           </div>
           <p id="autoLastCheckText" style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
@@ -6971,7 +6971,7 @@ function getAccountsPage() {
         if (!armed) {
           armed = true;
           clearBtn.classList.add('confirm-danger');
-          clearBtn.textContent = '确认清除';
+          clearBtn.textContent = '确认清空';
           resetTimer = setTimeout(resetClearButton, 5000);
           return;
         }
