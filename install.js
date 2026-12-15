@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151530"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151541"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4698,6 +4698,16 @@ function getAccountsPage() {
     .attach-item { display: flex; align-items: center; font-size: 13px; color: #334155; cursor: pointer; padding: 4px 6px; border-radius: 4px; background: #fff; border: 1px solid #eaedf1; }
     .attach-item:hover { border-color: var(--primary); }
 
+    /* 绑定服务器上下分区折叠卡片（默认缩起，点击展开） */
+    .srv-bind-card { border: 1px solid #e2e8f0; border-radius: 8px; background: #fafbfc; overflow: hidden; margin-top: 8px; }
+    .srv-bind-card.active { display: block; }
+    .srv-bind-half { border-bottom: 1px dashed #cbd5e1; }
+    .srv-bind-half:last-child { border-bottom: none; }
+    .srv-bind-half-header { padding: 8px 12px; background: #f1f5f9; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; color: #334155; user-select: none; }
+    .srv-bind-half-header:hover { background: #e2e8f0; }
+    .srv-bind-half-body { display: none; padding: 10px; background: #fff; }
+    .srv-bind-half-body.active { display: block; }
+
     .prefix-manage-row { display: flex; gap: 6px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; }
     .prefix-manage-row input { flex: 1; padding: 7px 10px !important; font-size: 12px !important; background: #fff !important; }
 
@@ -5063,7 +5073,28 @@ function getAccountsPage() {
 
       <div class="form-group" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
         <label style="display:flex; align-items:center; cursor:pointer; margin-bottom:0;"><input type="checkbox" id="pShow" checked> 在常用部署中启用显示</label>
-        <button type="button" id="btnBindProjectGroup" class="add-btn" style="background:#f3e8ff; color:#6d28d9; border:1px solid #ddd6fe; margin-top:0;">🔗 绑定分组</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnBindProjectGroup" class="add-btn" style="background:#f3e8ff; color:#6d28d9; border:1px solid #ddd6fe; margin-top:0;">🔗 绑定分组</button>
+          <button type="button" id="btnToggleProjServerCard" class="add-btn" style="background:#eff6ff; color:#1d4ed8; border:1px solid #dbeafe; margin-top:0;">🖥️ 绑定服务器 <span id="projSrvArrow" style="font-size:11px;">▼</span></button>
+        </div>
+      </div>
+
+      <!-- 编辑 Worker / Pages 项目：绑定服务器卡片（点击“绑定服务器”后展开，上下分区均默认缩起） -->
+      <div id="projServerBindCard" class="srv-bind-card" style="display:none; margin-bottom:12px;">
+        <div class="srv-bind-half">
+          <div class="srv-bind-half-header" data-srv-body="projShownSrvBody">
+            <span>👁️ 已设置为“显示”的服务器 <span id="projShownSrvCount" class="zone-badge">0</span></span>
+            <span class="srv-half-arrow">▼</span>
+          </div>
+          <div id="projShownSrvBody" class="srv-bind-half-body"></div>
+        </div>
+        <div class="srv-bind-half">
+          <div class="srv-bind-half-header" data-srv-body="projHiddenSrvBody">
+            <span>🙈 已设置为“隐藏”的服务器 <span id="projHiddenSrvCount" class="zone-badge">0</span></span>
+            <span class="srv-half-arrow">▼</span>
+          </div>
+          <div id="projHiddenSrvBody" class="srv-bind-half-body"></div>
+        </div>
       </div>
 
       <div style="display:flex; gap:10px; margin-top:20px;">
@@ -5106,6 +5137,28 @@ function getAccountsPage() {
         <label>📄 绑定 Pages 项目（可多选，同一项目可同时属于多个分组）</label>
         <div id="grpPageSelectBox" class="attach-box"></div>
       </div>
+
+      <!-- 编辑项目分组：“绑定 Pages 项目”卡片外的下方增加“绑定服务器”卡片 -->
+      <div class="form-group" style="margin-bottom:0;">
+        <label>🖥️ 绑定服务器</label>
+        <div id="grpServerBindCard" class="srv-bind-card" style="margin-top:0;">
+          <div class="srv-bind-half">
+            <div class="srv-bind-half-header" data-srv-body="grpShownSrvBody">
+              <span>👁️ 已设置为“显示”的服务器 <span id="grpShownSrvCount" class="zone-badge">0</span></span>
+              <span class="srv-half-arrow">▼</span>
+            </div>
+            <div id="grpShownSrvBody" class="srv-bind-half-body"></div>
+          </div>
+          <div class="srv-bind-half">
+            <div class="srv-bind-half-header" data-srv-body="grpHiddenSrvBody">
+              <span>🙈 已设置为“隐藏”的服务器 <span id="grpHiddenSrvCount" class="zone-badge">0</span></span>
+              <span class="srv-half-arrow">▼</span>
+            </div>
+            <div id="grpHiddenSrvBody" class="srv-bind-half-body"></div>
+          </div>
+        </div>
+      </div>
+
       <div style="display:flex; gap:10px; margin-top:18px;">
         <button type="button" id="btnSaveGroupEditor" class="btn-primary" style="flex:1; padding:10px;">保存分组</button>
         <button type="button" id="btnCancelGroupEditor" class="btn-danger" style="flex:1; padding:10px; background:#f1f5f9; color:#475569;">取消</button>
@@ -5223,6 +5276,77 @@ function getAccountsPage() {
         setZoneExpanded(zoneId, !collapseState[zoneId]);
       });
     });
+
+    /* 绑定服务器上下分区折叠绑定（默认缩起，点击展开） */
+    document.querySelectorAll('.srv-bind-half-header').forEach(h => {
+      h.addEventListener('click', function () {
+        const body = document.getElementById(this.dataset.srvBody);
+        if (!body) return;
+        const next = !body.classList.contains('active');
+        body.classList.toggle('active', next);
+        const ar = this.querySelector('.srv-half-arrow');
+        if (ar) ar.textContent = next ? '▲' : '▼';
+      });
+    });
+
+    function resetServerHalvesCollapsed(shownBodyId, hiddenBodyId) {
+      [shownBodyId, hiddenBodyId].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) b.classList.remove('active');
+        const h = document.querySelector('.srv-bind-half-header[data-srv-body="' + id + '"]');
+        if (h) {
+          const ar = h.querySelector('.srv-half-arrow');
+          if (ar) ar.textContent = '▼';
+        }
+      });
+    }
+
+    function renderServerBindHalves(shownBodyId, hiddenBodyId, shownCountId, hiddenCountId, cbClass, checkedSet) {
+      const shownAccs = accounts.filter(a => a.show !== false);
+      const hiddenAccs = accounts.filter(a => a.show === false);
+
+      const sBadge = document.getElementById(shownCountId);
+      const hBadge = document.getElementById(hiddenCountId);
+      if (sBadge) sBadge.textContent = shownAccs.length + ' 组';
+      if (hBadge) hBadge.textContent = hiddenAccs.length + ' 组';
+
+      const sBox = document.getElementById(shownBodyId);
+      if (sBox) {
+        if (!shownAccs.length) {
+          sBox.innerHTML = '<div style="color:#94a3b8; font-size:12px;">暂无设置为“显示”的服务器</div>';
+        } else {
+          sBox.innerHTML = '<div class="attach-grid">' + shownAccs.map(acc => {
+            const chk = checkedSet.has(acc.identifier) ? 'checked' : '';
+            const desc = acc.description ? (' · ' + acc.description) : '';
+            return '<label class="attach-item"><input type="checkbox" class="' + cbClass + '" value="' + escapeHtml(acc.identifier) + '" ' + chk + '> <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(acc.identifier + desc) + '</span></label>';
+          }).join('') + '</div>';
+        }
+      }
+
+      const hBox = document.getElementById(hiddenBodyId);
+      if (hBox) {
+        if (!hiddenAccs.length) {
+          hBox.innerHTML = '<div style="color:#94a3b8; font-size:12px;">暂无设置为“隐藏”的服务器</div>';
+        } else {
+          hBox.innerHTML = '<div class="attach-grid">' + hiddenAccs.map(acc => {
+            const chk = checkedSet.has(acc.identifier) ? 'checked' : '';
+            const desc = acc.description ? (' · ' + acc.description) : '';
+            return '<label class="attach-item"><input type="checkbox" class="' + cbClass + '" value="' + escapeHtml(acc.identifier) + '" ' + chk + '> <span style="color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(acc.identifier + desc) + '</span></label>';
+          }).join('') + '</div>';
+        }
+      }
+    }
+
+    async function persistAccountsBatch(identifiersToUpdate) {
+      const targets = accounts.filter(a => identifiersToUpdate.includes(a.identifier));
+      for (const acc of targets) {
+        await fetch('/api/accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...acc, originalIdentifier: acc.identifier })
+        });
+      }
+    }
 
     function renderAutoDeployUI() {
       const enabled = autoDeploySettings.enabled === true;
@@ -5451,13 +5575,17 @@ function getAccountsPage() {
         .filter(g => (type === 'worker' ? (g.workerIds || []).includes(p.id) : (g.pageIds || []).includes(p.id)))
         .map(g => g.name);
       const grpInfo = boundGroupNames.length > 0 ? (' | 分组: ' + boundGroupNames.join(', ')) : '';
+      const boundSrvNames = accounts
+        .filter(a => (type === 'worker' ? (a.attachedWorkers || []).includes(p.id) : (a.attachedPages || []).includes(p.id)))
+        .map(a => a.identifier);
+      const srvInfo = boundSrvNames.length > 0 ? (' | 服务器: ' + boundSrvNames.join(', ')) : '';
       const uDis = originalIdx === 0 ? 'disabled' : '', dDis = originalIdx === totalLen - 1 ? 'disabled' : '';
 
       const div = document.createElement('div');
       div.className = 'project-detail';
       div.innerHTML =
         '<div class="project-detail-info">' + hTag + '<b>' + escapeHtml(p.name) + '</b><br>' +
-          '<span style="font-size:11px;">' + escapeHtml(kvInfo) + subInfo + envInfo + escapeHtml(grpInfo) + ' | 源: ' + escapeHtml(p.codeUrl || '默认') + '</span>' +
+          '<span style="font-size:11px;">' + escapeHtml(kvInfo) + subInfo + envInfo + escapeHtml(grpInfo) + escapeHtml(srvInfo) + ' | 源: ' + escapeHtml(p.codeUrl || '默认') + '</span>' +
         '</div>' +
         '<div class="project-detail-actions">' +
           '<button class="btn-icon p-up" ' + uDis + ' data-type="' + type + '" data-idx="' + originalIdx + '">' + ICONS.up + '</button>' +
@@ -5772,6 +5900,20 @@ function getAccountsPage() {
         ).join('') + '</div>';
       }
 
+      // 绑定服务器卡片：上下分区默认缩起，原已绑定该分组项目的服务器自动勾选
+      const initiallyBoundServers = new Set();
+      if (grp) {
+        accounts.forEach(acc => {
+          const aw = acc.attachedWorkers || [];
+          const ap = acc.attachedPages || [];
+          const hasW = selW.some(id => aw.includes(id));
+          const hasP = selP.some(id => ap.includes(id));
+          if (hasW || hasP) initiallyBoundServers.add(acc.identifier);
+        });
+      }
+      resetServerHalvesCollapsed('grpShownSrvBody', 'grpHiddenSrvBody');
+      renderServerBindHalves('grpShownSrvBody', 'grpHiddenSrvBody', 'grpShownSrvCount', 'grpHiddenSrvCount', 'grp-ed-srv-cb', initiallyBoundServers);
+
       document.getElementById('groupEditorModal').classList.add('active');
     }
 
@@ -5788,17 +5930,49 @@ function getAccountsPage() {
       if (!name) return alert('请填写分组名称');
       const workerIds = Array.from(document.querySelectorAll('.grp-ed-w-cb:checked')).map(cb => cb.value);
       const pageIds = Array.from(document.querySelectorAll('.grp-ed-p-cb:checked')).map(cb => cb.value);
+      const checkedSrvSet = new Set(Array.from(document.querySelectorAll('.grp-ed-srv-cb:checked')).map(cb => cb.value));
 
+      const prevGrp = editingGroupId ? projectGroups.find(g => g.id === editingGroupId) : null;
+      const prevW = prevGrp ? (prevGrp.workerIds || []) : [];
+      const prevP = prevGrp ? (prevGrp.pageIds || []) : [];
+      const allGroupW = Array.from(new Set([...prevW, ...workerIds]));
+      const allGroupP = Array.from(new Set([...prevP, ...pageIds]));
+
+      let finalGroupId = editingGroupId;
       if (editingGroupId) {
         const idx = projectGroups.findIndex(g => g.id === editingGroupId);
         if (idx >= 0) projectGroups[idx] = { ...projectGroups[idx], name, workerIds, pageIds };
       } else {
-        const newId = 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-        projectGroups.push({ id: newId, name, workerIds, pageIds });
-        collapseState.pgrpExpanded[newId] = true;
+        finalGroupId = 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        projectGroups.push({ id: finalGroupId, name, workerIds, pageIds });
+        collapseState.pgrpExpanded[finalGroupId] = true;
       }
 
+      // 将该分组绑定至已勾选的服务器，不绑定至未勾选的服务器
+      const changedIdentifiers = [];
+      accounts.forEach(acc => {
+        const isChecked = checkedSrvSet.has(acc.identifier);
+        const curW = Array.isArray(acc.attachedWorkers) ? [...acc.attachedWorkers] : [];
+        const curP = Array.isArray(acc.attachedPages) ? [...acc.attachedPages] : [];
+        const nextW = isChecked
+          ? Array.from(new Set([...curW, ...workerIds]))
+          : curW.filter(id => !allGroupW.includes(id));
+        const nextP = isChecked
+          ? Array.from(new Set([...curP, ...pageIds]))
+          : curP.filter(id => !allGroupP.includes(id));
+        const wChanged = nextW.length !== curW.length || nextW.some((v, i) => v !== curW[i]);
+        const pChanged = nextP.length !== curP.length || nextP.some((v, i) => v !== curP[i]);
+        if (wChanged || pChanged) {
+          acc.attachedWorkers = nextW;
+          acc.attachedPages = nextP;
+          changedIdentifiers.push(acc.identifier);
+        }
+      });
+
       const res = await saveGlobalProjectsToServer();
+      if (changedIdentifiers.length > 0) {
+        await persistAccountsBatch(changedIdentifiers);
+      }
       if (res.success) {
         document.getElementById('groupEditorModal').classList.remove('active');
         setZoneExpanded('zoneGroupBody', true);
@@ -6533,6 +6707,20 @@ function getAccountsPage() {
         .map(g => g.id);
     }
 
+    function setProjServerCardOpen(open) {
+      const card = document.getElementById('projServerBindCard');
+      const arrow = document.getElementById('projSrvArrow');
+      if (!card) return;
+      card.style.display = open ? 'block' : 'none';
+      if (arrow) arrow.textContent = open ? '▲' : '▼';
+    }
+
+    document.getElementById('btnToggleProjServerCard').addEventListener('click', function () {
+      const card = document.getElementById('projServerBindCard');
+      const isOpen = card && card.style.display !== 'none';
+      setProjServerCardOpen(!isOpen);
+    });
+
     function openProjModal(type, projId = null) {
       editingProjType = type;
       editingProjId = projId;
@@ -6568,6 +6756,19 @@ function getAccountsPage() {
         document.getElementById('pSubdomain').value = '';
         document.getElementById('pShow').checked = true;
       }
+
+      // 渲染项目弹窗内“绑定服务器”卡片（点击“绑定分组”后的“绑定服务器”展开卡片，上下分区默认缩起，原已绑定自动勾选）
+      const boundSrvSet = new Set();
+      if (projId) {
+        accounts.forEach(acc => {
+          const arr = isWorker ? (acc.attachedWorkers || []) : (acc.attachedPages || []);
+          if (arr.includes(projId)) boundSrvSet.add(acc.identifier);
+        });
+      }
+      setProjServerCardOpen(false);
+      resetServerHalvesCollapsed('projShownSrvBody', 'projHiddenSrvBody');
+      renderServerBindHalves('projShownSrvBody', 'projHiddenSrvBody', 'projShownSrvCount', 'projHiddenSrvCount', 'proj-ed-srv-cb', boundSrvSet);
+
       document.getElementById('projModal').classList.add('active');
     }
 
@@ -6679,7 +6880,30 @@ function getAccountsPage() {
         });
       }
 
+      // 将该项目绑定至已勾选的服务器，不绑定至未勾选的服务器
+      const checkedSrvSet = new Set(Array.from(document.querySelectorAll('.proj-ed-srv-cb:checked')).map(cb => cb.value));
+      const changedIdentifiers = [];
+      accounts.forEach(acc => {
+        const arrKey = isWorker ? 'attachedWorkers' : 'attachedPages';
+        const curArr = Array.isArray(acc[arrKey]) ? [...acc[arrKey]] : [];
+        const hasId = curArr.includes(finalId);
+        const shouldBind = checkedSrvSet.has(acc.identifier);
+        let nextArr = curArr;
+        if (shouldBind && !hasId) {
+          nextArr = [...curArr, finalId];
+        } else if (!shouldBind && hasId) {
+          nextArr = curArr.filter(id => id !== finalId);
+        }
+        if (nextArr.length !== curArr.length) {
+          acc[arrKey] = nextArr;
+          changedIdentifiers.push(acc.identifier);
+        }
+      });
+
       const res = await saveGlobalProjectsToServer();
+      if (changedIdentifiers.length > 0) {
+        await persistAccountsBatch(changedIdentifiers);
+      }
       if (res.success) {
         pendingGroupIdsForCurrentProj = null;
         document.getElementById('projModal').classList.remove('active');
