@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151729"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612160025"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -63,9 +63,11 @@ export default {
     if (path === "/api/config" && request.method === "POST") return handleSaveConfig(request, env);
 
     // 自动部署设置与规则 API
+    // 自动部署设置与规则 API
     if (path === "/api/autodeploy") {
       if (request.method === "GET") return handleGetAutoDeploy(env);
       if (request.method === "POST") return handleSaveAutoDeployRules(request, env);
+      if (request.method === "DELETE") return handleClearAutoDeployRules(env);
     }
     if (path === "/api/autodeploy/settings" && request.method === "POST") {
       return handleSaveAutoDeploySettings(request, env);
@@ -410,6 +412,25 @@ async function handleSaveAutoDeployRules(request, env) {
     }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
     return new Response(JSON.stringify({ success: false, error: e.message }), { status: 500, headers: { "Content-Type": "application/json" } });
+  }
+}
+
+async function handleClearAutoDeployRules(env) {
+  try {
+    const autoData = await getAutoDeployData(env);
+    autoData.tasks = [];
+    await saveAutoDeployData(env, autoData);
+    return new Response(JSON.stringify({
+      success: true,
+      tasks: [],
+      enabled: autoData.enabled,
+      intervalMinutes: autoData.intervalMinutes
+    }), { headers: { "Content-Type": "application/json" } });
+  } catch (e) {
+    return new Response(JSON.stringify({ success: false, error: e.message }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
+    });
   }
 }
 
@@ -4689,7 +4710,6 @@ function getAccountsPage() {
     .bound-chip .unbind-x:hover { color: #b91c1c; }
 
     .att-grp-block { border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; background: #fff; overflow: hidden; }
-    .att-grp-block:last-child { margin-bottom: 0; }
     .att-grp-header { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: #f1f5f9; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #334155; user-select: none; }
     .att-grp-body { display: none; padding: 8px 10px; border-top: 1px solid #e2e8f0; background: #fafbfc; }
     .att-grp-body.active { display: block; }
@@ -4707,7 +4727,6 @@ function getAccountsPage() {
     .attach-item { display: flex; align-items: center; font-size: 13px; color: #334155; cursor: pointer; padding: 4px 6px; border-radius: 4px; background: #fff; border: 1px solid #eaedf1; }
     .attach-item:hover { border-color: var(--primary); }
 
-    /* 绑定服务器上下分区折叠卡片（默认缩起，点击展开） */
     .srv-bind-card { border: 1px solid #e2e8f0; border-radius: 8px; background: #fafbfc; overflow: hidden; margin-top: 8px; }
     .srv-bind-card.active { display: block; }
     .srv-bind-half { border-bottom: 1px dashed #cbd5e1; }
@@ -4724,17 +4743,20 @@ function getAccountsPage() {
     .auto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
     .auto-interval-box { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; margin: 0; white-space: nowrap; flex-shrink: 0; min-width: 195px; }
     .auto-interval-box input[type="number"] { width: 86px; padding: 7px 8px; font-size: 13px; background: #fff; }
+    .auto-btn-group { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn-clear-plans { background: #d97706; color: #fff; padding: 7px 14px; font-size: 12.5px; }
+    .btn-clear-plans:hover { background: #b45309; transform: translateY(-1px); }
+    .btn-clear-plans.confirm-danger { background: #ef4444; color: #fff; }
+    .btn-clear-plans.confirm-danger:hover { background: #dc2626; transform: translateY(-1px); }
 
     .form-group { margin-bottom: 12px; }
     label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
     .add-btn { background: #e2e8f0; color: #475569; padding: 8px 12px; font-size: 13px; margin-top: 4px; }
     .add-btn:hover { background: #cbd5e1; }
 
-    /* 组标识与组说明平分宽度（不收起） */
     .id-desc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }
     @media (max-width: 600px) { .id-desc-grid { grid-template-columns: 1fr; } }
 
-    /* 弹窗内折叠区块（默认收起） */
     .sub-collapse { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; background: #fff; overflow: hidden; }
     .sub-collapse-header { background: #f8fafc; padding: 10px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; color: #1e293b; user-select: none; }
     .sub-collapse-header:hover { background: #f1f5f9; }
@@ -4838,9 +4860,12 @@ function getAccountsPage() {
                 <input type="number" id="autoDetectIntervalInput" min="1" max="10080" value="30">
               </label>
             </div>
-            <button id="btnSaveAutoSettings" type="button" class="btn-primary" style="padding: 7px 14px; font-size: 12.5px;">💾 保存设置</button>
+            <div class="auto-btn-group">
+              <button id="btnSaveAutoSettings" type="button" class="btn-primary" style="padding: 7px 14px; font-size: 12.5px;">💾 保存设置</button>
+              <button id="btnClearAutoPlans" type="button" class="btn-clear-plans">🗑 清空计划</button>
+            </div>
           </div>
-          <p id="autoLastCheckText" style="font-size:12px; color:#94a3b8; margin-top:8px; line-height:1.5;">
+          <p id="autoLastCheckText" style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
             开启后将按设定频率自动侦测源变动并触发部署；默认侦测频率为 30 分钟。
           </p>
         </div>
@@ -6924,6 +6949,51 @@ function getAccountsPage() {
     });
 
     loadAccounts();
+    
+    (function bindClearAutoPlansBtn() {
+      const clearBtn = document.getElementById('btnClearAutoPlans');
+      if (!clearBtn) return;
+      let armed = false;
+      let resetTimer = null;
+
+      function resetClearButton() {
+        armed = false;
+        clearBtn.classList.remove('confirm-danger');
+        clearBtn.textContent = '🗑️ 清空计划';
+        if (resetTimer) {
+          clearTimeout(resetTimer);
+          resetTimer = null;
+        }
+      }
+
+      clearBtn.addEventListener('click', async function (e) {
+        e.stopPropagation();
+        if (!armed) {
+          armed = true;
+          clearBtn.classList.add('confirm-danger');
+          clearBtn.textContent = '🗑 确认清空';
+          resetTimer = setTimeout(resetClearButton, 5000);
+          return;
+        }
+
+        clearBtn.disabled = true;
+        try {
+          const res = await fetch('/api/autodeploy', { method: 'DELETE' });
+          const data = await res.json();
+          if (data.success) {
+            alert('✅ 已清除全部自动部署计划！');
+          } else {
+            alert('❌ 清除失败: ' + (data.error || '未知错误'));
+          }
+        } catch (err) {
+          alert('❌ 请求异常: ' + err.message);
+        } finally {
+          clearBtn.disabled = false;
+          resetClearButton();
+        }
+      });
+    })();
+    
   </script>
 </body></html>`;
 }
@@ -6931,7 +7001,7 @@ function getAccountsPage() {
 // ==================== 部署记录页面 ====================
 function getRecordsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
-    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; margin-bottom: 14px; width: 100%; }
+.toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; margin-bottom: 14px; width: 100%; }
     .filter-group { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; flex: 1; min-width: 0; }
     .filter-group input#recSearchInput { flex: 0 0 25%; width: 25%; min-width: 140px; padding: 7px 10px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
     .filter-group select#recStatusFilter { width: 112px; min-width: 96px; flex-shrink: 0; padding: 7px 8px; font-size: 12.5px; background: #fff; height: 34px; box-sizing: border-box; }
@@ -6946,13 +7016,17 @@ function getRecordsPage() {
     .page-size-btn.active { background: var(--primary); color: #fff; font-weight: 600; }
 
     @media (max-width: 1024px) {
-      .toolbar-row { flex-wrap: wrap; }
-      .filter-group { flex-wrap: wrap; gap: 6px; width: 100%; }
-      .filter-group input#recSearchInput { flex: 1 1 180px; width: auto; }
-      .filter-group select#recStatusFilter { flex: 0 0 104px; }
-      .page-size-bar { flex: 1 1 auto; justify-content: space-between; overflow-x: auto; }
-      .page-size-btn { flex: 1; text-align: center; padding: 0 4px; }
-      .export-group { margin-left: auto; }
+      .toolbar-row { flex-wrap: wrap; gap: 8px; }
+      .filter-group { flex-wrap: nowrap; gap: 6px; width: 100%; flex: none; }
+      .filter-group input#recSearchInput { flex: 1 1 auto; width: auto; min-width: 0; }
+      .filter-group select#recStatusFilter { width: 96px; min-width: 88px; }
+      .filter-group button#btnRefreshRecords { padding: 0 10px; }
+
+      .page-size-bar { width: 100%; display: flex; justify-content: space-between; overflow-x: visible; height: 34px; }
+      .page-size-btn { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 11.5px; text-align: center; }
+
+      .export-group { width: 100%; margin-left: 0; justify-content: flex-end; }
+      .export-group button { flex: 1; }
     }
 
     .pagination-bar { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid #f1f5f9; }
@@ -7007,14 +7081,15 @@ function getRecordsPage() {
             <option value="error">失败</option>
             <option value="running">进行中</option>
           </select>
-          <div class="page-size-bar" id="pageSizeBar">
-            <button type="button" class="page-size-btn" data-size="10">10条</button>
-            <button type="button" class="page-size-btn active" data-size="20">20条</button>
-            <button type="button" class="page-size-btn" data-size="50">50条</button>
-            <button type="button" class="page-size-btn" data-size="100">100条</button>
-            <button type="button" class="page-size-btn" data-size="all">全部</button>
-          </div>
           <button type="button" id="btnRefreshRecords" class="btn-primary">🔄 刷新</button>
+        </div>
+
+        <div class="page-size-bar" id="pageSizeBar">
+          <button type="button" class="page-size-btn" data-size="10">10条</button>
+          <button type="button" class="page-size-btn active" data-size="20">20条</button>
+          <button type="button" class="page-size-btn" data-size="50">50条</button>
+          <button type="button" class="page-size-btn" data-size="100">100条</button>
+          <button type="button" class="page-size-btn" data-size="all">全部</button>
         </div>
 
         <div class="export-group">
