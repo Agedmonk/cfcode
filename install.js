@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612151541"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612151552"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2287,8 +2287,8 @@ function renderNavAndFooter(activeKey) {
   const navItems = [
     { key: "projects", href: "/", label: "📦 项目部署" },
     { key: "dashboard", href: "/dashboard", label: "☣️ 机房部署" },
-    { key: "autodeploy", href: "/autodeploy", label: "⚡ 自动部署" },
     { key: "single", href: "/single", label: "🚀 单独部署" },
+    { key: "autodeploy", href: "/autodeploy", label: "⚡ 自动部署" },
     { key: "records", href: "/records", label: "📋 部署记录" },
     { key: "accounts", href: "/accounts", label: "⚙️ 系统设置" },
     { key: "logout", href: "/logout", label: "🚪 退出登录", danger: true }
@@ -4625,7 +4625,6 @@ function getSingleDeployPage() {
 }
 
 // ==================== 系统设置页面（原“账户管理”） ====================
-// ==================== 账户与项目配置管理页面 ====================
 function getAccountsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${GLOBAL_STYLE}
     .action-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
@@ -6921,73 +6920,99 @@ function getAccountsPage() {
 
 // ==================== 部署记录页面 ====================
 function getRecordsPage() {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
-    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: center; }
-    .toolbar input[type="text"] { flex: 1; min-width: 180px; }
-    .toolbar select { width: auto; min-width: 120px; }
-    .btn-sm { padding: 8px 12px; font-size: 12px; border-radius: 6px; }
-    .btn-refresh { background: #3b82f6; color: #fff; }
-    .btn-refresh:hover { background: #2563eb; }
-    .btn-export-xlsx { background: #10b981; color: #fff; }
-    .btn-export-xlsx:hover { background: #059669; }
-    .btn-export-json { background: #f59e0b; color: #fff; }
-    .btn-export-json:hover { background: #d97706; }
-    .btn-clear { background: #ef4444; color: #fff; }
-    .btn-clear:hover { background: #dc2626; }
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>部署记录</title><style>${GLOBAL_STYLE}
+    .toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .filter-group { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+    .filter-group input { width: 150px; min-width: 110px; padding: 7px 9px; font-size: 12.5px; background: #fff; }
+    .filter-group select { width: 102px; min-width: 92px; padding: 7px 8px; font-size: 12.5px; background: #fff; }
+    .filter-group button { padding: 7px 10px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+    .export-group { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
+    .export-group button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+    @media (max-width: 640px) {
+      .toolbar-row { flex-wrap: wrap; }
+      .filter-group { width: 100%; flex-wrap: wrap; }
+      .filter-group input { flex: 1; width: auto; }
+      .export-group { width: 100%; justify-content: flex-end; }
+    }
 
-    .summary-bar { font-size: 12px; color: #64748b; margin-bottom: 10px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .page-size-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .page-size-btn { padding: 5px 8px; font-size: 11.5px; background: #fff; color: #475569; border: 1px solid var(--border); border-radius: 6px; white-space: nowrap; cursor: pointer; transition: 0.15s; }
+    .page-size-btn:hover { border-color: var(--primary); color: var(--primary); }
+    .page-size-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
 
-    .record-item { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; background: #fff; overflow: hidden; transition: 0.2s; }
-    .record-item:hover { border-color: #cbd5e1; }
-    .record-header { padding: 11px 14px; background: #fafbfc; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; user-select: none; }
-    .record-header:hover { background: #f1f5f9; }
-    .record-main-left { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; }
-    .badge { font-size: 11px; padding: 2px 7px; border-radius: 4px; font-weight: 600; }
-    .badge-success { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
-    .badge-fail { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
-    .badge-method { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
-    .badge-source { background: #f8fafc; color: #475569; border: 1px solid #e2e8f0; }
-    .badge-auto { background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }
-    .record-title { font-size: 13px; font-weight: 600; color: #1e293b; word-break: break-all; }
-    .record-sub { font-size: 12px; color: #64748b; }
-    .record-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; font-size: 12px; color: #64748b; }
+    .pagination-bar { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .pagination-bar button { padding: 6px 12px; font-size: 12px; background: #fff; color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; transition: 0.15s; }
+    .pagination-bar button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+    .pagination-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .pagination-info { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
 
-    .record-body { display: none; padding: 12px 14px; border-top: 1px solid var(--border); background: #fff; font-size: 12px; }
-    .record-body.active { display: block; }
-    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-bottom: 10px; background: #f8fafc; padding: 10px; border-radius: 6px; border: 1px solid #e2e8f0; }
-    .detail-row { word-break: break-all; line-height: 1.5; color: #334155; }
-    .detail-label { color: #64748b; font-weight: 500; }
-    .record-logs { width: 100%; height: 210px; background: #1e293b; color: #4ade80; font-family: 'SF Mono', 'Fira Code', monospace; font-size: 11.5px; padding: 10px; border-radius: 6px; border: none; resize: vertical; line-height: 1.45; }
-    .empty-tip { text-align: center; color: #94a3b8; font-size: 13px; padding: 30px 0; }
+    .record-list { display: flex; flex-direction: column; gap: 8px; }
+    .record-item { border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
+    .record-item:hover { border-color: #cbd5e1; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04); }
+
+    /* 标签式收起条 */
+    .record-tag-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: #fafbfc; cursor: pointer; user-select: none; transition: background 0.15s; }
+    .record-tag-bar:hover { background: #f1f5f9; }
+    .record-tag-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
+    .record-tag-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    .rec-pill { display: inline-flex; align-items: center; font-size: 12px; line-height: 1.3; padding: 3px 8px; border-radius: 999px; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; white-space: nowrap; }
+    .rec-pill.seq { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .rec-pill.time { background: #f8fafc; color: #475569; font-variant-numeric: tabular-nums; }
+    .rec-pill.proj { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; }
+    .rec-pill.srv { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    .rec-pill.mode { background: #f3e8ff; color: #6d28d9; border-color: #ddd6fe; }
+    .rec-pill.dom { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+    .rec-pill.st-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; font-weight: 600; }
+    .rec-pill.st-err { background: #fef2f2; color: #b91c1c; border-color: #fecaca; font-weight: 600; }
+    .rec-pill.st-run { background: #fffbeb; color: #b45309; border-color: #fde68a; font-weight: 600; }
+    .rec-arrow { color: #94a3b8; font-size: 12px; width: 14px; text-align: center; }
+
+    /* 展开后的卡片式详情 */
+    .record-card-detail { display: none; padding: 14px 16px; border-top: 1px solid var(--border); background: #fff; }
+    .record-card-detail.active { display: block; }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .detail-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; }
+    .detail-box.wide { grid-column: 1 / -1; }
+    .detail-label { font-size: 11px; color: #64748b; margin-bottom: 3px; word-break: break-all; }
+    .detail-val { font-size: 12.5px; color: #1e293b; word-break: break-all; line-height: 1.5; white-space: pre-wrap; }
+    .detail-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+    .detail-actions button { padding: 6px 12px; font-size: 12px; }
   </style></head><body>
   <div class="container">
     <div class="card">
-      ${renderPageHeader("📋 部署记录")}
+      ${renderPageHeader("📜 部署记录")}
 
-      <div class="toolbar">
-        <input type="text" id="searchInput" placeholder="搜索服务器、项目名称、KV、ENV 或域名...">
-        <select id="statusFilter">
-          <option value="all">全部状态</option>
-          <option value="成功">仅成功</option>
-          <option value="失败">仅失败</option>
-        </select>
-        <select id="methodFilter">
-          <option value="all">全部方式</option>
-          <option value="Worker">Worker</option>
-          <option value="Pages">Pages</option>
-        </select>
-        <button id="btnRefresh" class="btn-refresh btn-sm">🔄 刷新</button>
-        <button id="btnExportXlsx" class="btn-export-xlsx btn-sm">📊 导出 XLSX</button>
-        <button id="btnExportJson" class="btn-export-json btn-sm">📄 导出 JSON</button>
-        <button id="btnClear" class="btn-clear btn-sm">🗑️ 清空记录</button>
+      <div class="toolbar-row">
+        <div class="filter-group">
+          <input type="text" id="recSearchInput" placeholder="搜索项目/服务器/方式...">
+          <select id="recStatusFilter">
+            <option value="">全部状态</option>
+            <option value="success">成功</option>
+            <option value="error">失败</option>
+            <option value="running">进行中</option>
+          </select>
+          <div class="page-size-bar" id="pageSizeBar">
+            <button type="button" class="page-size-btn" data-size="10">10条</button>
+            <button type="button" class="page-size-btn active" data-size="20">20条</button>
+            <button type="button" class="page-size-btn" data-size="50">50条</button>
+            <button type="button" class="page-size-btn" data-size="100">100条</button>
+            <button type="button" class="page-size-btn" data-size="all">全部</button>
+          </div>
+          <button type="button" id="btnRefreshRecords" class="btn-primary">🔄 刷新</button>
+        </div>
+
+        <div class="export-group">
+          <button type="button" id="btnExportRecordsJson" class="btn-primary" style="background:#8b5cf6;">📤 导出 JSON</button>
+          <button type="button" id="btnExportRecordsXlsx" class="btn-primary" style="background:#10b981;">📊 导出 XLSX</button>
+        </div>
       </div>
 
-      <div class="summary-bar">
-        <span id="recordCountText">共 0 条记录</span>
-        <span>注：最多保留最近 ${MAX_DEPLOY_RECORDS} 条部署记录</span>
+      <div id="recordList" class="record-list">
+        <div style="text-align:center; color:#94a3b8; font-size:13px; padding:20px 0;">正在加载部署记录...</div>
       </div>
 
-      <div id="recordsContainer"></div>
+      <div id="paginationBar" class="pagination-bar" style="display:none;"></div>
 
       ${renderNavAndFooter("records")}
     </div>
@@ -6997,231 +7022,417 @@ function getRecordsPage() {
 
   <script>
     ${GLOBAL_SCRIPT}
-    let allRecords = [];
+    let recordsData = [];
+    const expandedRecordIds = new Set();
+    let pageSize = 20;
+    let currentPage = 1;
 
-    function escapeHtml(text) {
+    const FIELD_LABEL_MAP = {
+      id: '记录ID',
+      key: '记录标识',
+      seq: '序号',
+      time: '部署时间',
+      deployedAt: '部署时间',
+      createdAt: '创建时间',
+      timestamp: '时间戳',
+      projectName: '项目名称',
+      project: '项目名称',
+      name: '项目名称',
+      workerName: 'Worker名称',
+      pageName: 'Pages名称',
+      projectType: '项目类型',
+      type: '类型',
+      identifier: '服务器',
+      account: '服务器',
+      server: '服务器',
+      accountId: '服务器ID',
+      status: '状态',
+      state: '状态',
+      result: '结果',
+      statusText: '状态说明',
+      method: '方式',
+      mode: '方式',
+      deployType: '部署方式',
+      kvs: 'KV',
+      kv: 'KV',
+      kvBindings: 'KV绑定',
+      kvBinding: 'KV变量',
+      kvName: 'KV仓库',
+      envs: 'ENV',
+      env: 'ENV',
+      envVars: '环境变量',
+      customDomains: '自定义域名',
+      selectedDomains: '已选域名',
+      domain: '域名',
+      domains: '域名列表',
+      cfDomain: 'CF域名',
+      subdomain: '子域名',
+      codeUrl: '代码源',
+      url: '地址',
+      message: '详情/消息',
+      msg: '详情/消息',
+      error: '错误信息',
+      log: '部署日志',
+      logs: '部署日志',
+      details: '详细信息',
+      duration: '耗时'
+    };
+
+    function toChineseFieldName(key) {
+      if (FIELD_LABEL_MAP[key]) return FIELD_LABEL_MAP[key];
+      const lower = String(key).toLowerCase();
+      if (FIELD_LABEL_MAP[lower]) return FIELD_LABEL_MAP[lower];
+      return String(key);
+    }
+
+    function escapeRecHtml(text) {
       const div = document.createElement('div');
       div.textContent = text == null ? '' : String(text);
       return div.innerHTML;
     }
 
-    function xmlEscape(text) {
-      return String(text == null ? '' : text)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
+    function formatRecTime(rec) {
+      const raw = rec.time || rec.deployedAt || rec.createdAt || rec.timestamp || '';
+      if (!raw) return '-';
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) return String(raw);
+      const pad = n => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+        pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
     }
 
-    function formatKvSummary(r) {
-      if (Array.isArray(r.kvItems) && r.kvItems.length > 0) {
-        return r.kvItems.map(k => {
-          const v = k.name || '';
-          const rp = k.repo || '';
-          const act = k.action ? ' (' + k.action + ')' : '';
-          return (v && rp) ? (v + ' -> ' + rp + act) : (v || rp || '');
-        }).filter(Boolean).join(' ; ');
+    function getStatusInfo(rec) {
+      const s = String(rec.status || rec.state || rec.result || '').toLowerCase();
+      if (s.includes('fail') || s.includes('err') || s.includes('失') || rec.success === false) {
+        return { label: rec.statusText || '失败', cls: 'st-err', key: 'error' };
       }
-      if (r.kvVar || r.kvRepo) {
-        return ((r.kvVar || '') + (r.kvRepo ? ' -> ' + r.kvRepo : '')).trim();
+      if (s.includes('run') || s.includes('ing') || s.includes('中')) {
+        return { label: rec.statusText || '进行中', cls: 'st-run', key: 'running' };
       }
-      return '无';
+      return { label: rec.statusText || (rec.status || '成功'), cls: 'st-ok', key: 'success' };
     }
 
-    function formatEnvSummary(r) {
-      if (Array.isArray(r.envItems) && r.envItems.length > 0) {
-        return r.envItems.map(e => (e.name || '') + '=' + (e.value ?? '')).filter(s => s !== '=').join(' ; ');
+    // 提取自定义域名文本；无自定义域名时，若存在 CF 域名则返回 CF 域名，否则返回空字符串
+    function getTagDomainSuffix(rec) {
+      const customRaw = rec.customDomains ?? rec.selectedDomains ?? rec.domains ?? rec.domain ?? '';
+      let customStr = '';
+      if (Array.isArray(customRaw)) {
+        customStr = customRaw.map(d => {
+          if (typeof d === 'string') return d.trim();
+          if (d && typeof d === 'object') return String(d.domain || d.name || d.url || '').trim();
+          return '';
+        }).filter(Boolean).join(', ');
+      } else if (customRaw && typeof customRaw === 'object') {
+        customStr = String(customRaw.domain || customRaw.name || customRaw.url || '').trim();
+      } else {
+        customStr = String(customRaw || '').trim();
       }
-      if (r.envVars || r.envValues) {
-        const vars = String(r.envVars || '').split(',').map(s => s.trim()).filter(Boolean);
-        const vals = String(r.envValues || '').split(',').map(s => s.trim());
-        if (vars.length > 0) {
-          return vars.map((k, idx) => k + '=' + (vals[idx] ?? '')).join(' ; ');
-        }
+
+      if (customStr) return customStr;
+
+      const cfRaw = rec.cfDomain ?? rec.workersDev ?? rec.cfDomains ?? '';
+      if (Array.isArray(cfRaw)) {
+        return cfRaw.map(d => typeof d === 'object' ? (d.domain || d.name || '') : String(d)).map(s => s.trim()).filter(Boolean).join(', ');
       }
-      return '无';
+      if (typeof cfRaw === 'string') {
+        return cfRaw.trim();
+      }
+      if (cfRaw === true) {
+        const proj = String(rec.projectName || rec.project || rec.workerName || rec.pageName || rec.name || '').trim();
+        return proj ? (proj + '.workers.dev') : 'workers.dev';
+      }
+      return '';
+    }
+
+    function getMethodText(rec) {
+      return String(rec.method || rec.mode || rec.deployType || '标准部署').trim();
+    }
+
+    function getProjectText(rec) {
+      return rec.projectName || rec.project || rec.workerName || rec.pageName || rec.name || '-';
+    }
+
+    // 条目标签上的服务器：仅显示组标识名称，不显示组说明或服务器ID
+    function getServerTagText(rec) {
+      let raw = String(rec.identifier || rec.server || rec.account || '-').trim();
+      raw = raw.replace(/\\s*[（(][^（）()]*[）)]\\s*/g, ' ').trim();
+      const dashIdx = raw.indexOf(' - ');
+      if (dashIdx > -1) raw = raw.slice(0, dashIdx).trim();
+      if (/^[0-9a-f]{32}$/i.test(raw)) return '-';
+      raw = raw.replace(/\\s*[\\-_/|:]?\\s*[0-9a-f]{32}$/i, '').trim();
+      return raw || '-';
+    }
+
+    function stringifyFieldValue(val) {
+      if (val === null || val === undefined) return '';
+      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+        return String(val);
+      }
+      try {
+        return JSON.stringify(val, null, 2);
+      } catch (_) {
+        return String(val);
+      }
+    }
+
+    function getOriginalDetailEntries(rec) {
+      if (!rec || typeof rec !== 'object') return [];
+      return Object.entries(rec).map(([k, v]) => ({
+        rawKey: k,
+        label: toChineseFieldName(k),
+        valueText: stringifyFieldValue(v)
+      }));
     }
 
     function getFilteredRecords() {
-      const kw = document.getElementById('searchInput').value.trim().toLowerCase();
-      const st = document.getElementById('statusFilter').value;
-      const mt = document.getElementById('methodFilter').value;
-
-      return allRecords.filter(r => {
-        if (st !== 'all' && r.status !== st) return false;
-        if (mt !== 'all' && r.method !== mt) return false;
-        if (kw) {
-          const kvStr = formatKvSummary(r).toLowerCase();
-          const envStr = formatEnvSummary(r).toLowerCase();
-          const hay = [
-            r.time, r.server, r.method, r.projectName,
-            kvStr, envStr,
-            r.subdomain, r.customDomains, r.cfDomain, r.sourceUrl, r.triggerSource
-          ].join(' ').toLowerCase();
-          if (!hay.includes(kw)) return false;
-        }
-        return true;
+      const kw = (document.getElementById('recSearchInput').value || '').trim().toLowerCase();
+      const st = document.getElementById('recStatusFilter').value;
+      return recordsData.filter(rec => {
+        const stInfo = getStatusInfo(rec);
+        if (st && stInfo.key !== st) return false;
+        if (!kw) return true;
+        const allVals = getOriginalDetailEntries(rec).map(e => e.label + ' ' + e.valueText).join(' ');
+        const hay = [
+          getProjectText(rec),
+          getServerTagText(rec),
+          getMethodText(rec),
+          getTagDomainSuffix(rec),
+          stInfo.label,
+          formatRecTime(rec),
+          allVals
+        ].join(' ').toLowerCase();
+        return hay.includes(kw);
       });
     }
 
-    function renderRecords() {
-      const list = getFilteredRecords();
-      const container = document.getElementById('recordsContainer');
-      document.getElementById('recordCountText').textContent = '显示 ' + list.length + ' / 共 ' + allRecords.length + ' 条记录';
-
-      if (list.length === 0) {
-        container.innerHTML = '<div class="empty-tip">暂无符合条件的部署记录</div>';
+    function renderPagination(totalCount) {
+      const pagBar = document.getElementById('paginationBar');
+      if (pageSize === 'all' || totalCount <= pageSize) {
+        pagBar.style.display = 'none';
+        pagBar.innerHTML = '';
         return;
       }
 
-      container.innerHTML = list.map((r) => {
-        const isOk = r.status === '成功';
-        const isAuto = r.triggerSource === '自动部署';
-        const kvDisplay = formatKvSummary(r);
-        const envDisplay = formatEnvSummary(r);
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+      if (currentPage > totalPages) currentPage = totalPages;
 
-        return '<div class="record-item">' +
-          '<div class="record-header">' +
-            '<div class="record-main-left">' +
-              '<span class="badge ' + (isOk ? 'badge-success' : 'badge-fail') + '">' + escapeHtml(r.status) + '</span>' +
-              '<span class="badge badge-method">' + escapeHtml(r.method) + '</span>' +
-              '<span class="record-title">' + escapeHtml(r.projectName || '(未命名)') + '</span>' +
-              '<span class="record-sub">@ ' + escapeHtml(r.server || '-') + '</span>' +
-              (r.triggerSource ? '<span class="badge ' + (isAuto ? 'badge-auto' : 'badge-source') + '">' + escapeHtml(r.triggerSource) + '</span>' : '') +
+      pagBar.style.display = 'flex';
+      pagBar.innerHTML =
+        '<button type="button" id="btnFirstPage"' + (currentPage <= 1 ? ' disabled' : '') + '>第一页</button>' +
+        '<button type="button" id="btnPrevPage"' + (currentPage <= 1 ? ' disabled' : '') + '>上一页</button>' +
+        '<span class="pagination-info">第 ' + currentPage + ' / ' + totalPages + ' 页（共 ' + totalCount + ' 条）</span>' +
+        '<button type="button" id="btnNextPage"' + (currentPage >= totalPages ? ' disabled' : '') + '>下一页</button>' +
+        '<button type="button" id="btnLastPage"' + (currentPage >= totalPages ? ' disabled' : '') + '>最后页</button>';
+
+      document.getElementById('btnFirstPage').addEventListener('click', () => { currentPage = 1; renderRecords(); });
+      document.getElementById('btnPrevPage').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderRecords(); } });
+      document.getElementById('btnNextPage').addEventListener('click', () => { if (currentPage < totalPages) { currentPage++; renderRecords(); } });
+      document.getElementById('btnLastPage').addEventListener('click', () => { currentPage = totalPages; renderRecords(); });
+    }
+
+    function renderRecords() {
+      const container = document.getElementById('recordList');
+      const fullList = getFilteredRecords();
+      container.innerHTML = '';
+
+      if (!fullList.length) {
+        renderPagination(0);
+        container.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:13px; padding:20px 0;">暂无匹配的部署记录</div>';
+        return;
+      }
+
+      let pagedList = fullList;
+      let startIdx = 0;
+      if (pageSize !== 'all' && fullList.length > pageSize) {
+        const totalPages = Math.max(1, Math.ceil(fullList.length / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        startIdx = (currentPage - 1) * pageSize;
+        pagedList = fullList.slice(startIdx, startIdx + pageSize);
+      } else {
+        currentPage = 1;
+      }
+
+      renderPagination(fullList.length);
+
+      pagedList.forEach((rec, idx) => {
+        const globalIdx = startIdx + idx;
+        const recKey = String(rec.id ?? rec.key ?? (formatRecTime(rec) + '_' + globalIdx));
+        const seqNo = rec.seq ?? (globalIdx + 1);
+        const timeStr = formatRecTime(rec);
+        const projStr = getProjectText(rec);
+        const srvTagStr = getServerTagText(rec);
+        const stInfo = getStatusInfo(rec);
+        const modeStr = getMethodText(rec);
+        const domStr = getTagDomainSuffix(rec);
+        const isOpen = expandedRecordIds.has(recKey);
+        const entries = getOriginalDetailEntries(rec);
+
+        const item = document.createElement('div');
+        item.className = 'record-item';
+
+        const gridHtml = entries.map(ent => {
+          const isWide = ent.valueText.length > 80 || ent.valueText.includes('\\n');
+          return '<div class="detail-box' + (isWide ? ' wide' : '') + '">' +
+            '<div class="detail-label">' + escapeRecHtml(ent.label) + '</div>' +
+            '<div class="detail-val">' + escapeRecHtml(ent.valueText) + '</div>' +
+          '</div>';
+        }).join('');
+
+        const rawJsonStr = JSON.stringify(rec, null, 2);
+        const domPillHtml = domStr ? '<span class="rec-pill dom">🌐 ' + escapeRecHtml(domStr) + '</span>' : '';
+
+        item.innerHTML =
+          '<div class="record-tag-bar" data-key="' + escapeRecHtml(recKey) + '">' +
+            '<div class="record-tag-main">' +
+              '<span class="rec-pill seq">#' + escapeRecHtml(seqNo) + '</span>' +
+              '<span class="rec-pill time">🕒 ' + escapeRecHtml(timeStr) + '</span>' +
+              '<span class="rec-pill ' + stInfo.cls + '">' + escapeRecHtml(stInfo.label) + '</span>' +
+              '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
+              '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
+              '<span class="rec-pill mode">⚡ ' + escapeRecHtml(modeStr) + '</span>' +
+              domPillHtml +
             '</div>' +
-            '<div class="record-right">' +
-              '<span>' + escapeHtml(r.duration || '') + '</span>' +
-              '<span>' + escapeHtml(r.time || '') + '</span>' +
-              '<span class="r-arrow">▼</span>' +
+            '<div class="record-tag-right">' +
+              '<span class="rec-arrow">' + (isOpen ? '▲' : '▼') + '</span>' +
             '</div>' +
           '</div>' +
-          '<div class="record-body">' +
-            '<div class="detail-grid">' +
-              '<div class="detail-row"><span class="detail-label">部署时间：</span>' + escapeHtml(r.time || '-') + '</div>' +
-              '<div class="detail-row"><span class="detail-label">耗时：</span>' + escapeHtml(r.duration || '-') + '</div>' +
-              '<div class="detail-row"><span class="detail-label">触发方式：</span>' + escapeHtml(r.triggerSource || '-') + '</div>' +
-              '<div class="detail-row"><span class="detail-label">服务器：</span>' + escapeHtml(r.server || '-') + '</div>' +
-              '<div class="detail-row"><span class="detail-label">KV：</span>' + escapeHtml(kvDisplay) + '</div>' +
-              '<div class="detail-row"><span class="detail-label">ENV：</span>' + escapeHtml(envDisplay) + '</div>' +
-              '<div class="detail-row"><span class="detail-label">子域名：</span>' + escapeHtml(r.subdomain || '无') + '</div>' +
-              '<div class="detail-row"><span class="detail-label">自定义域名：</span>' + escapeHtml(r.customDomains || '无') + '</div>' +
-              '<div class="detail-row"><span class="detail-label">CF域名：</span>' + escapeHtml(r.cfDomain || '无') + '</div>' +
-              '<div class="detail-row" style="grid-column: 1 / -1;"><span class="detail-label">源码地址：</span>' + escapeHtml(r.sourceUrl || '-') + '</div>' +
+          '<div class="record-card-detail' + (isOpen ? ' active' : '') + '">' +
+            '<div class="detail-grid">' + gridHtml + '</div>' +
+            '<div class="detail-actions">' +
+              '<button type="button" class="btn-primary copy-rec-btn" style="background:#3b82f6;">📋 复制详情</button>' +
             '</div>' +
-            '<textarea class="record-logs" readonly>' + escapeHtml((r.logs || []).join('\\n')) + '</textarea>' +
-          '</div>' +
-        '</div>';
-      }).join('');
+          '</div>';
 
-      document.querySelectorAll('.record-header').forEach(h => {
-        h.addEventListener('click', function () {
-          const body = this.nextElementSibling;
-          body.classList.toggle('active');
-          this.querySelector('.r-arrow').textContent = body.classList.contains('active') ? '▲' : '▼';
+        const bar = item.querySelector('.record-tag-bar');
+        const detail = item.querySelector('.record-card-detail');
+        const arrow = item.querySelector('.rec-arrow');
+        bar.addEventListener('click', () => {
+          const next = !detail.classList.contains('active');
+          detail.classList.toggle('active', next);
+          arrow.textContent = next ? '▲' : '▼';
+          if (next) expandedRecordIds.add(recKey);
+          else expandedRecordIds.delete(recKey);
         });
+
+        const copyBtn = item.querySelector('.copy-rec-btn');
+        copyBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(rawJsonStr);
+            copyBtn.textContent = '✅ 已复制';
+            setTimeout(() => { copyBtn.textContent = '📋 复制详情'; }, 1500);
+          } catch (_) {
+            alert('复制失败，请手动选择文本复制');
+          }
+        });
+
+        container.appendChild(item);
       });
     }
 
     async function loadRecords() {
-      const container = document.getElementById('recordsContainer');
-      container.innerHTML = '<div class="empty-tip">正在加载部署记录...</div>';
       try {
         const res = await fetch('/api/records');
         const data = await res.json();
         if (data.success) {
-          allRecords = Array.isArray(data.records) ? data.records : [];
+          recordsData = Array.isArray(data.records) ? data.records : (Array.isArray(data.list) ? data.list : []);
+          currentPage = 1;
           renderRecords();
         } else {
-          container.innerHTML = '<div class="empty-tip">加载失败</div>';
+          document.getElementById('recordList').innerHTML = '<div style="text-align:center; color:#ef4444; font-size:13px; padding:20px 0;">加载记录失败</div>';
         }
-      } catch (e) {
-        container.innerHTML = '<div class="empty-tip">加载异常: ' + escapeHtml(e.message) + '</div>';
+      } catch (err) {
+        document.getElementById('recordList').innerHTML = '<div style="text-align:center; color:#ef4444; font-size:13px; padding:20px 0;">网络请求异常</div>';
       }
     }
 
-    function downloadFile(content, filename, mimeType) {
-      const blob = new Blob([content], { type: mimeType });
+    function ensureXlsxLoaded() {
+      if (typeof XLSX !== 'undefined') return Promise.resolve(true);
+      const urls = [
+        'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+        'https://cdn.jsdelivr.net/npm/xlsx@0.20.3/dist/xlsx.full.min.js'
+      ];
+      return new Promise((resolve) => {
+        let idx = 0;
+        const tryNext = () => {
+          if (typeof XLSX !== 'undefined') return resolve(true);
+          if (idx >= urls.length) return resolve(false);
+          const s = document.createElement('script');
+          s.src = urls[idx++];
+          s.onload = () => resolve(typeof XLSX !== 'undefined');
+          s.onerror = tryNext;
+          document.head.appendChild(s);
+        };
+        tryNext();
+      });
+    }
+
+    function exportRecordsJson() {
+      const list = getFilteredRecords();
+      const blob = new Blob([JSON.stringify(list, null, 2)], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
+      a.download = 'deploy-records-' + new Date().toISOString().slice(0, 10) + '.json';
       a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      URL.revokeObjectURL(url);
     }
 
-    function getBeijingDateStamp() {
-      const d = new Date(Date.now() + 8 * 3600000);
-      const pad = n => String(n).padStart(2, '0');
-      return '' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds());
-    }
-
-    document.getElementById('btnExportJson').addEventListener('click', function () {
-      const list = getFilteredRecords();
-      if (list.length === 0) return alert('当前没有可导出的部署记录');
-      downloadFile(JSON.stringify(list, null, 2), 'deploy_records_' + getBeijingDateStamp() + '.json', 'application/json;charset=utf-8');
-    });
-
-    document.getElementById('btnExportXlsx').addEventListener('click', function () {
-      const list = getFilteredRecords();
-      if (list.length === 0) return alert('当前没有可导出的部署记录');
-
-      const headers = ['部署时间', '状态', '方式', '项目名称', '服务器', 'KV', 'ENV', '子域名', '自定义域名', 'CF域名', '源码地址', '触发方式', '耗时', '日志'];
-      const rowsXml = list.map(r => {
-        const cells = [
-          r.time || '',
-          r.status || '',
-          r.method || '',
-          r.projectName || '',
-          r.server || '',
-          formatKvSummary(r),
-          formatEnvSummary(r),
-          r.subdomain || '',
-          r.customDomains || '',
-          r.cfDomain || '',
-          r.sourceUrl || '',
-          r.triggerSource || '',
-          r.duration || '',
-          (r.logs || []).join('\\n')
-        ];
-        return '<Row>' + cells.map(c => '<Cell><Data ss:Type="String">' + xmlEscape(c) + '</Data></Cell>').join('') + '</Row>';
-      }).join('');
-
-      const headerRowXml = '<Row>' + headers.map(h => '<Cell><Data ss:Type="String">' + xmlEscape(h) + '</Data></Cell>').join('') + '</Row>';
-      const workbookXml =
-        '<?xml version="1.0" encoding="UTF-8"?>\\n' +
-        '<?mso-application progid="Excel.Sheet"?>\\n' +
-        '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" ' +
-        'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\\n' +
-        '<Worksheet ss:Name="部署记录">\\n' +
-        '<Table>\\n' +
-        headerRowXml + '\\n' +
-        rowsXml + '\\n' +
-        '</Table>\\n' +
-        '</Worksheet>\\n' +
-        '</Workbook>';
-
-      downloadFile(workbookXml, 'deploy_records_' + getBeijingDateStamp() + '.xlsx', 'application/vnd.ms-excel;charset=utf-8');
-    });
-
-    document.getElementById('searchInput').addEventListener('input', renderRecords);
-    document.getElementById('statusFilter').addEventListener('change', renderRecords);
-    document.getElementById('methodFilter').addEventListener('change', renderRecords);
-    document.getElementById('btnRefresh').addEventListener('click', loadRecords);
-
-    document.getElementById('btnClear').addEventListener('click', async function () {
-      if (!confirm('确定清空所有部署记录？此操作不可恢复。')) return;
-      const res = await fetch('/api/records', { method: 'DELETE' });
-      const data = await res.json();
-      if (data.success) {
-        allRecords = [];
-        renderRecords();
-      } else {
-        alert('清空失败');
+    async function exportRecordsXlsx() {
+      const ok = await ensureXlsxLoaded();
+      if (!ok || typeof XLSX === 'undefined') {
+        alert('未检测到 XLSX 导出组件，且未能从网络加载 SheetJS');
+        return;
       }
+      const list = getFilteredRecords();
+      const allKeys = [];
+      const keySet = new Set();
+      list.forEach(rec => {
+        if (!rec || typeof rec !== 'object') return;
+        Object.keys(rec).forEach(k => {
+          if (!keySet.has(k)) {
+            keySet.add(k);
+            allKeys.push(k);
+          }
+        });
+      });
+
+      const rows = list.map((rec, idx) => {
+        const row = { '序号': rec.seq ?? (idx + 1) };
+        allKeys.forEach(k => {
+          const cnLabel = toChineseFieldName(k);
+          const valText = stringifyFieldValue(rec[k]);
+          if (row[cnLabel] === undefined || cnLabel === '序号') {
+            row[cnLabel] = valText;
+          } else {
+            row[cnLabel + '(' + k + ')'] = valText;
+          }
+        });
+        return row;
+      });
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(rows);
+      XLSX.utils.book_append_sheet(wb, ws, '部署记录');
+      XLSX.writeFile(wb, 'deploy-records-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    }
+
+    document.querySelectorAll('#pageSizeBar .page-size-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rawSize = btn.dataset.size;
+        pageSize = rawSize === 'all' ? 'all' : parseInt(rawSize, 10);
+        currentPage = 1;
+        document.querySelectorAll('#pageSizeBar .page-size-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderRecords();
+      });
     });
+
+    document.getElementById('recSearchInput').addEventListener('input', () => { currentPage = 1; renderRecords(); });
+    document.getElementById('recStatusFilter').addEventListener('change', () => { currentPage = 1; renderRecords(); });
+    document.getElementById('btnRefreshRecords').addEventListener('click', loadRecords);
+    document.getElementById('btnExportRecordsJson').addEventListener('click', exportRecordsJson);
+    document.getElementById('btnExportRecordsXlsx').addEventListener('click', exportRecordsXlsx);
 
     loadRecords();
   </script>
