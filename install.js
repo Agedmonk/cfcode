@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612160033"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612160046"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7364,11 +7364,37 @@ function getRecordsPage() {
 
     function getOriginalDetailEntries(rec) {
       if (!rec || typeof rec !== 'object') return [];
-      return Object.entries(rec).map(([k, v]) => ({
+      const entries = Object.entries(rec).map(([k, v]) => ({
         rawKey: k,
         label: toChineseFieldName(k),
         valueText: stringifyFieldValue(v)
       }));
+
+      // 需要移动到“耗时”后、“部署日志”前的字段标签顺序
+      const priorityOrder = ['KV配置', '环境变量项', '环境变量'];
+      const movedSet = new Set(priorityOrder);
+
+      const movedEntries = entries
+        .filter(e => movedSet.has(e.label))
+        .sort((a, b) => priorityOrder.indexOf(a.label) - priorityOrder.indexOf(b.label));
+
+      if (!movedEntries.length) return entries;
+
+      const remaining = entries.filter(e => !movedSet.has(e.label));
+      const durationIdx = remaining.findIndex(e => e.label === '耗时');
+      const logIdx = remaining.findIndex(e => e.label === '部署日志');
+
+      let insertIdx = remaining.length;
+      if (durationIdx !== -1 && logIdx !== -1) {
+        insertIdx = Math.min(durationIdx + 1, logIdx);
+      } else if (durationIdx !== -1) {
+        insertIdx = durationIdx + 1;
+      } else if (logIdx !== -1) {
+        insertIdx = logIdx;
+      }
+
+      remaining.splice(insertIdx, 0, ...movedEntries);
+      return remaining;
     }
 
     function getFilteredRecords() {
