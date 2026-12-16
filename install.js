@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161238"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161306"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7776,7 +7776,13 @@ function getRecordsPage() {
       addDomain(rec.domains);
       return list;
     }
-
+	
+	function getTriggerSourceLabel(rec) {
+      const raw = rec && rec.triggerSource;
+      if (raw === null || raw === undefined) return '';
+      return String(raw).trim();
+    }
+	
     function formatValueForDetail(key, val) {
       if (val === null || val === undefined || val === '') return '-';
       if (Array.isArray(val)) {
@@ -7861,7 +7867,16 @@ function getRecordsPage() {
       syncPageSizeButtons();
       const container = document.getElementById('recordList');
       const filtered = getFilteredRecords();
-
+	  
+	  const srvStr = getServerLabel(rec);
+        const srvTagStr = formatServerTagLabel(srvStr);
+        const methodStr = getMethodLabel(rec);
+        const triggerStr = getTriggerSourceLabel(rec);
+        const domains = getDomainSummary(rec);
+        const triggerPill = triggerStr
+          ? '<span class="rec-pill trg">⚡ ' + escapeRecHtml(triggerStr) + '</span>'
+          : '';
+		  
       if (!filtered.length) {
         container.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:13px; padding:24px 0;">暂无匹配的部署记录</div>';
         renderPagination(0);
@@ -7916,6 +7931,7 @@ function getRecordsPage() {
               '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
               '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
               '<span class="rec-pill mode">⚙️ ' + escapeRecHtml(methodStr) + '</span>' +
+			  triggerPill +
               domPills +
             '</div>' +
             '<div class="record-tag-right">' +
