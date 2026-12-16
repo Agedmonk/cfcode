@@ -8132,4 +8132,3 @@ function getRecordsPage() {
   </script>
 </body></html>`;
 }
-```[cite: 1, 2]
