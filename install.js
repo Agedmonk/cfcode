@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161156"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161238"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5030,62 +5030,19 @@ function getAccountsPage() {
     .list-item-card { display: flex; gap: 6px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; padding: 7px 8px; border-radius: 6px; margin-bottom: 6px; flex-wrap: wrap; }
 	
 	/* 防止 flex / grid 子元素因内容过长撑破容器 */
-	#zoneRecordSettingBody .auto-controls > * {
-	  max-width: 100%;
-	  min-width: 0;
-	}
-
+	#zoneRecordSettingBody .auto-controls > * { max-width: 100%; min-width: 0; }
 	#zoneRecordSettingBody .auto-interval-box input,
-	#zoneRecordSettingBody .auto-interval-box select {
-	  max-width: 100%;
-	  box-sizing: border-box;
-	}
+	#zoneRecordSettingBody .auto-interval-box select { max-width: 100%; box-sizing: border-box; }
 
 	@media (max-width: 600px) {
-	  #zoneRecordSettingBody .auto-row {
-		flex-direction: column;
-		align-items: stretch;
-		padding: 10px 12px;
-		gap: 10px;
-	  }
-
-	  #zoneRecordSettingBody .auto-controls {
-		flex-direction: column;
-		align-items: stretch;
-		gap: 10px;
-		width: 100%;
-	  }
-
-	  #zoneRecordSettingBody .auto-interval-box {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		width: 100%;
-		min-width: 0 !important;
-		white-space: normal;
-		flex-shrink: 1;
-		gap: 8px;
-	  }
-
-	  #zoneRecordSettingBody .auto-interval-box > span {
-		flex: 1;
-		min-width: 0;
-		line-height: 1.35;
-	  }
-
+	  #zoneRecordSettingBody .auto-row { flex-direction: column; align-items: stretch; padding: 10px 12px; gap: 10px; }
+	  #zoneRecordSettingBody .auto-controls { flex-direction: column; align-items: stretch; gap: 10px; width: 100%; }
+	  #zoneRecordSettingBody .auto-interval-box { display: flex; justify-content: space-between; align-items: center; width: 100%; min-width: 0 !important; white-space: normal; flex-shrink: 1; gap: 8px; }
+	  #zoneRecordSettingBody .auto-interval-box > span { flex: 1; min-width: 0; line-height: 1.35; }
 	  #zoneRecordSettingBody .auto-interval-box input[type="number"],
-	  #zoneRecordSettingBody .auto-interval-box select {
-		width: 104px !important;
-		flex-shrink: 0;
-	  }
-
-	  #zoneRecordSettingBody .auto-btn-group {
-		width: 100%;
-	  }
-
-	  #zoneRecordSettingBody .auto-btn-group button {
-		width: 100%;
-	  }
+	  #zoneRecordSettingBody .auto-interval-box select { width: 104px !important; flex-shrink: 0; }
+	  #zoneRecordSettingBody .auto-btn-group { width: 100%; }
+	  #zoneRecordSettingBody .auto-btn-group button { width: 100%; }
 	}
   </style></head><body>
   <div class="container">
@@ -7780,6 +7737,14 @@ function getRecordsPage() {
     function getServerLabel(rec) {
       return rec.server || rec.identifier || rec.account || rec.groupName || rec.accountId || '默认服务器';
     }
+	
+	function formatServerTagLabel(serverText) {
+      const raw = String(serverText == null ? '' : serverText).trim();
+      if (!raw) return '默认服务器';
+      const sepIndex = raw.indexOf(' - ');
+      const groupId = sepIndex >= 0 ? raw.slice(0, sepIndex) : raw;
+      return groupId.trim() || raw;
+    }
 
     function getMethodLabel(rec) {
       const raw = String(rec.method || rec.mode || rec.deployType || rec.type || '').trim();
@@ -7922,6 +7887,7 @@ function getRecordsPage() {
         const timeStr = formatRecTime(rec);
         const projStr = getProjectLabel(rec);
         const srvStr = getServerLabel(rec);
+		const srvTagStr = formatServerTagLabel(srvStr);
         const methodStr = getMethodLabel(rec);
         const domains = getDomainSummary(rec);
 
@@ -7948,7 +7914,7 @@ function getRecordsPage() {
               '<span class="rec-pill ' + st.cls + '">' + escapeRecHtml(st.text) + '</span>' +
               '<span class="rec-pill time">🕒 ' + escapeRecHtml(timeStr) + '</span>' +
               '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
-              '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvStr) + '</span>' +
+              '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
               '<span class="rec-pill mode">⚙️ ' + escapeRecHtml(methodStr) + '</span>' +
               domPills +
             '</div>' +
