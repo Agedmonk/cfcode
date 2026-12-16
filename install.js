@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161408"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161418"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -8108,6 +8108,17 @@ function getRecordsPage() {
       });
     }
 
+    function formatLocalStamp(date = new Date()) {
+      const pad = n => String(n).padStart(2, '0');
+      const y = date.getFullYear();
+      const m = pad(date.getMonth() + 1);
+      const d = pad(date.getDate());
+      const hh = pad(date.getHours());
+      const mm = pad(date.getMinutes());
+      const ss = pad(date.getSeconds());
+      return `${y}${m}${d}-${hh}${mm}${ss}`;
+    }
+
     async function exportRecordsXlsx(rows) {
       if (!rows.length) return alert('暂无可导出的记录');
       const ok = await ensureXlsxLoaded();
@@ -8118,7 +8129,7 @@ function getRecordsPage() {
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, ws, '部署记录');
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const stamp = formatLocalStamp();
       XLSX.writeFile(wb, 'deploy_records_' + stamp + '.xlsx');
     }
 
@@ -8138,7 +8149,7 @@ function getRecordsPage() {
     document.getElementById('btnExportRecordsJson').addEventListener('click', () => {
       const list = getFilteredRecords();
       if (!list.length) return alert('暂无可导出的记录');
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const stamp = formatLocalStamp();
       downloadFile('deploy_records_' + stamp + '.json', JSON.stringify(list, null, 2), 'application/json;charset=utf-8');
     });
 
