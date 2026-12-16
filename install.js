@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161356"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161403"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7925,7 +7925,18 @@ function getRecordsPage() {
 
         const domPills = domains.map(d => '<span class="rec-pill dom">🌐 ' + escapeRecHtml(d) + '</span>').join('');
 
-        const entries = Object.entries(rec).filter(([k, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && String(v) !== '');
+        const TAIL_KEYS = ['kvItems', 'envItems', 'logs'];
+		const entries = Object.entries(rec)
+		  .filter(([k, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && String(v) !== '')
+		  .sort(([a], [b]) => {
+			const idxA = TAIL_KEYS.indexOf(a);
+			const idxB = TAIL_KEYS.indexOf(b);
+			if (idxA === -1 && idxB === -1) return 0;
+			if (idxA === -1) return -1;
+			if (idxB === -1) return 1;
+			return idxA - idxB;
+		  });
+  
         const detailBoxes = entries.map(([k, v]) => {
           const cnLabel = toChineseFieldName(k);
           const formatted = formatValueForDetail(k, v);
