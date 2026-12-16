@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161608"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612170200"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2522,22 +2522,89 @@ function renderCommonModals() {
   return `
   <!-- 使用方法弹窗 -->
   <div id="guideModal" class="modal" style="z-index: 1100;">
-    <div class="modal-content" style="max-width: 780px;">
+    <div class="modal-content" style="max-width: 820px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
         <h3 style="font-size:17px; color:#1e293b;">📖 系统功能与操作方法详细指南</h3>
         <button type="button" id="btnCloseGuideTop" class="btn-icon" style="font-size:16px;">✖</button>
       </div>
 
       <div class="guide-section">
-        <h4>一、页面导航结构（共 7 个核心入口）</h4>
+        <h4>一、前置准备与页面全局结构</h4>
         <ul>
-          <li><strong>1. 📦 项目部署（默认主页 /）</strong>：以“项目”为视角进行跨服务器批量分发部署。</li>
-          <li><strong>2. ☣️ 机房部署（/dashboard）</strong>：以“服务器组”为视角批量部署，支持查看 24 小时 Cloudflare 请求额度进度条。</li>
-          <li><strong>3. ⚡ 自动部署（/autodeploy）</strong>：参照“项目部署”勾选项目与服务器，点击“设置自动部署”保存规则，后台按设定“侦测频率”检测源码变更并自动部署，日志写入“部署记录”。</li>
-          <li><strong>4. 🚀 单独部署（/single）</strong>：无需预先保存配置，直接填写参数单次部署 Worker 或 Pages。</li>
-          <li><strong>5. 📋 部署记录（/records）</strong>：自动记录每次部署的耗时、状态、变更详情与日志，支持搜索、筛选、导出 JSON/XLSX。</li>
-          <li><strong>6. ⚙️ 系统设置（/accounts）</strong>：管理服务器组、Worker/Pages 项目、项目分组、绑定服务器、缺省地址前缀与自动部署全局开关/侦测频率。</li>
-          <li><strong>7. 🚪 退出登录（/logout）</strong>：清除当前浏览器登录会话 Cookie。</li>
+          <li><strong>KV 绑定与登录鉴权（env.KV / env.PASSWORD）</strong>：部署本控制台 Worker 时需绑定名为 <code>KV</code> 的命名空间，所有配置、指纹与部署记录均持久化保存在其中；若设置了 <code>env.PASSWORD</code> 或代码内 <code>PASSWORD</code>，访问时需先在登录页验证密码（成功后写入有效期 30 天的 <code>cf_auth</code> 登录 Cookie，点击底部“🚪 退出登录”可清除登录状态）。</li>
+          <li><strong>顶部导航与页脚版本检测（CURRENT_VERSION）</strong>：每个页面顶部提供“📦 项目部署、☣️ 机房部署、🚀 单独部署、⚡ 自动部署、📜 部署记录、⚙️ 系统设置”六个核心页面切换按钮，页脚固定显示“📖 使用方法”“🚪 退出登录”与版本号；系统会自动比对远程 <code>version.json</code>，发现新版本时高亮提示并支持一键弹窗在线更新 <code>install</code> Worker。</li>
+          <li><strong>推荐操作顺序</strong>：先在<strong>⚙️ 系统设置</strong>中配置缺省地址前缀、服务器组与 Worker/Pages 项目 → 再前往<strong>📦 项目部署</strong>或<strong>☣️ 机房部署</strong>执行批量部署 → 需要源站变更自动同步时前往<strong>⚡ 自动部署</strong>配置规则 → 最后在<strong>📜 部署记录</strong>中核查结果与导出明细。</li>
+        </ul>
+      </div>
+
+      <div class="guide-section">
+        <h4>二、📦 项目部署页面（/、/index.html、/projects）</h4>
+        <ul>
+          <li><strong>页面定位</strong>：以“项目”为核心维度进行跨服务器批量分发，适合同一套代码需要同步推送到多个 Cloudflare 账号的场景。</li>
+          <li><strong>项目列表与隐藏折叠区</strong>：展示已开启“显示”的 Worker 与 Pages 项目；在系统设置中取消勾选“显示”的项目会自动收纳进底部“隐藏的项目”折叠栏，点击可展开调用。</li>
+          <li><strong>目标服务器卡片（已绑定 / 未绑定分组）</strong>：点击任意项目即可展开其关联的服务器列表（区分已绑定服务器与未绑定服务器），勾选一个或多个目标服务器组；展开项目详情还可在当前页面临时调整 KV、代码源/ZIP 地址、子域名或 ENV 并直接保存。</li>
+          <li><strong>一键批量部署与结果汇总</strong>：点击部署后，系统按所选“项目 × 目标服务器”组合依次调用部署接口，实时输出每个节点的创建/更新状态、自定义域名绑定结果与详细执行日志。</li>
+        </ul>
+      </div>
+
+      <div class="guide-section">
+        <h4>三、☣️ 机房部署页面（/dashboard）</h4>
+        <ul>
+          <li><strong>页面定位</strong>：以“服务器组（机房）”为核心维度管理单个 Cloudflare 账号下的全量部署，适合对某一机房集中下发整组或多项服务。</li>
+          <li><strong>24 小时 Cloudflare 请求额度进度条</strong>：当服务器组开启“显示用量”开关时，卡片顶部会调用 Cloudflare GraphQL 接口统计近 24 小时 Workers 与 Pages 总请求量，并以进度条直观展示已用额度与 <code>100,000</code> 日限额的占比。</li>
+          <li><strong>机房内三列选择区（项目分组 / Workers / Pages）</strong>：
+            <br>• <strong>项目分组列</strong>：仅当某个分组内所有已启用的 Worker 和 Pages 均已附加到当前服务器组时才会显示，勾选分组可一键连带选中组内全部项目。
+            <br>• <strong>Workers / Pages 列</strong>：支持单独勾选或取消本机房关联的单个项目。</li>
+          <li><strong>组环境变量开关与临时部署</strong>：勾选“为本组选中项目附加组 ENV”时，会自动将服务器组预设的默认 ENV 注入本次部署（若与项目自身 ENV 重名，以项目独立 ENV 为准）；此外支持直接发起不依赖预设模板的“临时部署”。</li>
+        </ul>
+      </div>
+
+      <div class="guide-section">
+        <h4>四、🚀 单独部署页面（/single）</h4>
+        <ul>
+          <li><strong>页面定位</strong>：面向临时测试或一次性发版，无需提前在系统设置中创建服务器组或项目模板即可独立完成部署。</li>
+          <li><strong>服务器凭据快速回填</strong>：支持手动输入 32 位 <code>Account ID</code> 与 <code>API Token</code>，也可直接从顶部已保存的服务器组下拉框中选择账号自动填充凭据。</li>
+          <li><strong>Worker 单独部署卡片</strong>：填写脚本名称后，支持三种代码输入方式（优先级从高到低）：① 选择本地 <code>.js</code> 代码文件读取 → ② 在文本框中直接粘贴代码 → ③ 填写远程代码源 URL（支持 <code>default</code> 或相对路径自动拼接缺省前缀）；同时支持按需添加 KV 绑定、环境变量及绑定自定义域名。</li>
+          <li><strong>Pages 单独部署卡片</strong>：填写 Pages 项目名称后，支持两种包体来源（优先级从高到低）：① 上传本地 <code>.zip</code> 压缩包直接发布 → ② 填写远程 ZIP 下载地址（支持 <code>default</code> 或相对路径）；同样支持配置 KV 绑定、环境变量与自定义域名。</li>
+        </ul>
+      </div>
+
+      <div class="guide-section">
+        <h4>五、⚡ 自动部署页面（/autodeploy）</h4>
+        <ul>
+          <li><strong>页面定位</strong>：监控 GitHub 或远程源码/ZIP 文件变化，当上游文件更新时自动向绑定的服务器组重新部署，实现无人值守持续同步。</li>
+          <li><strong>任务勾选与指纹基线初始化</strong>：在页面中勾选需要托管的 Worker/Pages 项目及对应的目标服务器组，点击“设置自动部署”保存规则；系统会立即拉取各任务源码并计算 SHA-256 指纹作为初始基线（Worker 统一换行符 <code>\r\n</code>→<code>\n</code> 后计算；Pages 解压 ZIP 后按文件路径排序，综合各文件大小与 SHA-256 清单计算总指纹）。</li>
+          <li><strong>立即侦测与自动补偿机制</strong>：可随时点击“立即侦测一次”手动触发比对，也可由 Cloudflare Cron Triggers 定时驱动；仅当某任务的所有目标服务器全部部署成功时才会更新为新指纹，若部分节点失败则保留旧指纹，确保下次侦测自动补发失败节点。</li>
+        </ul>
+      </div>
+
+      <div class="guide-section">
+        <h4>六、📜 部署记录页面（/records）</h4>
+        <ul>
+          <li><strong>顶部工具栏（搜索、筛选、分页条数与导出）</strong>：
+            <br>• <strong>关键词搜索与状态筛选</strong>：输入关键字可检索项目名、服务器、部署方式、时间、域名及详情内容；下拉框可按“全部状态 / 成功 / 失败 / 进行中”过滤。
+            <br>• <strong>每页条数切换</strong>：支持 <code>10条 / 20条 / 50条 / 100条 / 全部</code> 即时切换（初始值读取系统设置的默认每页条数）。
+            <br>• <strong>数据导出</strong>：点击“📤 导出 JSON”下载当前筛选结果的中文化 JSON 文件；点击“📊 导出 XLSX”自动加载 SheetJS 并生成 Excel 表格下载。</li>
+          <li><strong>标签式记录列表与展开详情卡片</strong>：每条记录默认以紧凑标签栏展示序号、部署时间、项目名、触发来源（如手动部署、自动部署、API 调用）、状态、服务器组标识、部署方式与域名；点击任意记录条可展开详情网格（所有字段自动映射为中文名称，KV、环境变量与日志排在底部并自适应宽行），点击“📋 复制详情”可一键复制整条记录的中文化 JSON。</li>
+        </ul>
+      </div>
+
+      <div class="guide-section">
+        <h4>七、⚙️ 系统设置页面（/accounts）各设置卡片详解</h4>
+        <ul>
+          <li><strong>1. 服务器组设置卡片</strong>：
+            <br>• <strong>基础与认证参数</strong>：<code>组标识名称</code>（必填唯一标识）、<code>组说明</code>、<code>Account ID</code>（32 位必填）、CF 账号/密码/邮箱密码（支持明文切换）及 <code>Global API Key</code>（可选）。
+            <br>• <strong>API Token 区</strong>：支持添加多个 Token、调整上下顺序并单选标记“使用”，部署与用量查询自动调用当前生效 Token。
+            <br>• <strong>域名与 CF 域名开关</strong>：在“绑定的域名区”维护根域名并勾选“显示”后，可在“域名设置”中勾选为“使用”（未勾选为“备用”），部署带子域名的项目时自动拼接为 <code>子域名.根域名</code> 并绑定；勾选 <code>CF域名</code> 时开启 Worker 的 <code>workers.dev</code>（Production 开、Preview 关），关闭则禁用。
+            <br>• <strong>关联与显示开关</strong>：配置默认组环境变量、附加项目分组/Worker/Pages；<code>显示</code> 控制是否在机房部署页展示该组，<code>显示用量</code> 控制是否拉取 24 小时请求额度进度条。</li>
+          <li><strong>2. Worker / Pages 项目设置卡片</strong>：
+            <br>• <strong>基础参数</strong>：<code>项目名称</code>（Cloudflare 脚本或项目名）、<code>显示</code> 开关（关闭后移入隐藏项目区）、<code>代码源/ZIP 地址</code>（支持完整 URL、<code>default</code> 或自动拼接缺省前缀的相对路径）、<code>项目子域名</code>（自动与服务器组“使用”域名组合绑定）。
+            <br>• <strong>KV 绑定设置</strong>：配置代码中变量名（如 <code>KV</code>）与 KV 仓库名；若同名仓库已存在，选 <code>保留</code> 则直接复用，选 <code>清空</code> 则删除旧仓库后重建同名空仓库。
+            <br>• <strong>自动运行（仅 Worker）与独立环境变量</strong>：Worker 可开启 Cron 定时触发器并设定运行间隔（分钟/小时/天）；项目独立环境变量支持按变量名设置 <code>保留</code>（已存在则不覆盖）或 <code>替换</code>（强制更新为新值）。</li>
+          <li><strong>3. 项目分组设置卡片</strong>：支持新建/编辑项目分组、上下调整排序、批量勾选/全选组内包含的 Worker 与 Pages，以及在保存分组时同步勾选或取消绑定目标服务器组。</li>
+          <li><strong>4. 自动部署全局设置卡片</strong>：控制全局自动部署总开关、设置后台定时侦测频率（分钟，默认 <code>30</code>，最小 <code>1</code>）、查看最近一次侦测时间；点击“清空计划”需在 5 秒内二次点击确认，防止误删全部自动部署规则。</li>
+          <li><strong>5. 部署记录设置与缺省地址前缀卡片</strong>：可设置 KV 中保留的最大部署记录条数（默认 <code>200</code>，填 <code>0</code> 为不限制）及部署记录页默认每页显示条数；缺省地址前缀支持新增、修改、删除、排序与切换当前启用前缀（保存时自动补全末尾 <code>/</code>），填写相对路径时自动拼接该前缀。</li>
+          <li><strong>6. 数据备份、恢复与导入导出卡片</strong>：支持一键在 KV 中生成带时间戳的配置快照（<code>backup_YYYYMMDD_HHMMSS</code>）、从历史快照列表随时还原、清空历史记录，以及将全部 KV 数据导出为 JSON 文件或上传 JSON 备份覆盖恢复。</li>
         </ul>
       </div>
 
@@ -2560,6 +2627,7 @@ function renderCommonModals() {
   </div>
   `;
 }
+
 
 const GLOBAL_SCRIPT = `
   function togglePwd(icon) {
