@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161441"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161448"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1371,29 +1371,38 @@ async function getStoredData(env) {
 }
 
 // ==================== Worker 部署核心 ====================
-async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl, kvAction = 'keep', envs = [], kvBinding = '', customDomain = '', cfDomain = false, kvs = [], cronTrigger = null) {
+async function deployWorkerCore(
+  accountId,
+  apiToken,
+  kvName,
+  workerName,
+  codeUrl,
+  kvAction = 'keep',
+  envs = [],
+  kvBinding = '',
+  customDomain = '',
+  cfDomain = false,
+  kvs = [],
+  cronTrigger = null,
+  directCode = null
+) {
   const logs = [];
   const log = (msg) => logs.push(msg);
-  let resolvedCfDomain = "";
-  const newlyBoundCustomDomains = [];
-  const kvItemsMap = new Map();
-  const envItemsMap = new Map();
-  const kvConfigs = normalizeKvConfigs(kvs, kvName, kvAction, kvBinding);
-  const targetDomains = parseCustomDomainsInput(customDomain);
+  const hasDirectCode = typeof directCode === "string" && directCode.length > 0;
+
+  if (!hasDirectCode && (!codeUrl || codeUrl.trim() === "" || codeUrl.trim() === "default")) {
+    codeUrl = DEFAULT_WORKER_CODE_URL;
+  }
+  if (!accountId || !apiToken || !workerName) {
+    return { success: false, error: "缺少必填参数", logs: ["ERR: 缺少必填参数"], status: 400, resolvedSourceUrl: codeUrl, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
+  }
 
   try {
-    const isDirect = typeof directCode === "string" && directCode.length > 0;
-    if (!isDirect && (!codeUrl || codeUrl.trim() === "" || codeUrl.trim() === "default")) {
-      codeUrl = DEFAULT_WORKER_CODE_URL;
-    }
-    if (!accountId || !apiToken || !workerName) {
-      return { success: false, error: "缺少必填参数", logs: ["ERR: 缺少必填参数"], status: 400, resolvedSourceUrl: codeUrl, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
-    }
-
     const headers = { "Authorization": `Bearer ${apiToken}`, "Content-Type": "application/json" };
     let workerCode = "";
-    if (isDirect) {
-      log(`[1/4] 使用本地代码/文本 (${codeUrl})`);
+
+    if (hasDirectCode) {
+      log(`[1/4] 使用直接代码 (${codeUrl || "本地/文本"})`);
       workerCode = directCode;
     } else {
       log(`[1/4] 拉取代码: ${codeUrl}`);
@@ -2134,30 +2143,44 @@ async function handleDeployWorker(request, env) {
   const codeUrl = hasDirectCode ? (b.sourceLabel || "直接输入/本地文件") : processSourceUrl(b.codeUrl, prefix);
 
   const r = await deployWorkerCore(
-    b.accountId, resolvedToken, b.kvName, b.workerName, codeUrl,
-    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.customDomain || '', enableCf, b.kvs || [], b.cronTrigger || null,
+    b.accountId,
+    resolvedToken,
+    b.kvName,
+    b.workerName,
+    codeUrl,
+    b.kvAction || 'keep',
+    b.envs || [],
+    b.kvBinding || '',
+    b.customDomain || '',
+    enableCf,
+    b.kvs || [],
+    b.cronTrigger || null,
     hasDirectCode ? b.workerCode : null
   );
 
-  const boundDomainsStr = Array.isArray(r.customDomains) ? r.customDomains.join(", ") : "";
   await appendDeployRecord(env, {
-    time: formatBeijingTime(),
-    status: r.success ? "成功" : "失败",
-    server: serverDisplay,
-    method: "Worker",
-    projectName: b.workerName || "",
-    kvItems: r.kvItems || [],
-    envItems: r.envItems || [],
-    subdomain: b.subdomain || (typeof b.customDomain === "string" && b.customDomain.includes(".") ? b.customDomain.split(".")[0] : ""),
-    customDomains: boundDomainsStr,
-    cfDomain: r.cfDomain || "",
-    sourceUrl: r.resolvedSourceUrl || codeUrl || DEFAULT_WORKER_CODE_URL,
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    time: new Date().toISOString(),
+    durationMs: Date.now() - startTime,
+    type: "worker",
     triggerSource: b.triggerSource || "单独部署",
-    duration: `${((Date.now() - startTime) / 1000).toFixed(1)}s`,
+    accountId: b.accountId || "",
+    serverDisplay,
+    projectName: b.workerName || "",
+    sourceUrl: r.resolvedSourceUrl || codeUrl || "",
+    kvBinding: b.kvBinding || "",
+    kvName: b.kvName || "",
+    kvAction: b.kvAction || "keep",
+    envCount: Array.isArray(b.envs) ? b.envs.length : 0,
+    success: !!r.success,
+    url: r.url || "",
+    cfDomain: r.cfDomain || "",
+    customDomains: r.customDomains || [],
+    error: r.error || "",
     logs: r.logs || []
   });
 
-  return new Response(JSON.stringify(r), { status: r.status, headers: { "Content-Type": "application/json" } });
+  return jsonResp(r, r.status || (r.success ? 200 : 500));
 }
 
 // Base64 转 ArrayBuffer 辅助函数 + 修改 handleDeployPages & deployPagesCore
