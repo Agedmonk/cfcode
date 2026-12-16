@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161133"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161139"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -4911,21 +4911,20 @@ function getAutoDeployPage() {
 </body></html>`;
 }
 
-
 // ==================== 系统设置页面（原“账户管理”） ====================
 function getAccountsPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>账户与项目设置</title><style>${GLOBAL_STYLE}
     .action-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
     .action-bar button { padding: 10px; font-size: 13px; }
 
-    .zone-card { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; background: #fff; overflow: hidden; }
+    .zone-card { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; background: #fff; overflow: hidden; max-width: 100%; min-width: 0; box-sizing: border-box; }
     .zone-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: #fafbfc; cursor: pointer; user-select: none; transition: 0.2s; }
     .zone-header:hover { background: #f1f2f6; }
-    .zone-title { font-size: 15px; font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .zone-title { font-size: 15px; font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
     .zone-badge { font-size: 11px; background: #fff7ed; color: var(--primary); border: 1px solid #fed7aa; padding: 2px 8px; border-radius: 99px; font-weight: 500; }
     .zone-header-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
     .zone-arrow { color: #94a3b8; font-size: 12px; width: 16px; text-align: center; }
-    .zone-body { display: none; padding: 16px 18px; border-top: 1px solid var(--border); background: #fff; }
+    .zone-body { display: none; padding: 16px 18px; border-top: 1px solid var(--border); background: #fff; max-width: 100%; min-width: 0; box-sizing: border-box; }
     .zone-body.active { display: block; }
 
     .hidden-proj-wrapper { margin-top: 12px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; overflow: hidden; }
@@ -4996,15 +4995,27 @@ function getAccountsPage() {
     .prefix-manage-row { display: flex; gap: 6px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; }
     .prefix-manage-row input { flex: 1; padding: 7px 10px !important; font-size: 12px !important; background: #fff !important; }
 
-    .auto-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; }
-    .auto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
-    .auto-interval-box { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; margin: 0; white-space: nowrap; flex-shrink: 0; min-width: 195px; }
-    .auto-interval-box input[type="number"] { width: 86px; padding: 7px 8px; font-size: 13px; background: #fff; }
-    .auto-btn-group { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .auto-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; max-width: 100%; min-width: 0; box-sizing: border-box; }
+    .auto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; max-width: 100%; min-width: 0; box-sizing: border-box; }
+    .auto-interval-box { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; margin: 0; white-space: nowrap; flex-shrink: 0; min-width: 195px; max-width: 100%; box-sizing: border-box; }
+    .auto-interval-box input[type="number"] { width: 86px; max-width: 100%; padding: 7px 8px; font-size: 13px; background: #fff; box-sizing: border-box; }
+    .auto-btn-group { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; min-width: 0; }
     .btn-clear-plans { background: #d97706; color: #fff; padding: 7px 14px; font-size: 12.5px; }
     .btn-clear-plans:hover { background: #b45309; transform: translateY(-1px); }
     .btn-clear-plans.confirm-danger { background: #ef4444; color: #fff; }
     .btn-clear-plans.confirm-danger:hover { background: #dc2626; transform: translateY(-1px); }
+
+    @media (max-width: 600px) {
+      .zone-body { padding: 12px; }
+      #zoneRecordSettingBody .auto-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 10px; }
+      #zoneRecordSettingBody .auto-controls { flex-direction: column; align-items: stretch; gap: 10px; width: 100%; }
+      #zoneRecordSettingBody .auto-interval-box { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; white-space: normal; flex-shrink: 1; min-width: 0 !important; width: 100%; }
+      #zoneRecordSettingBody .auto-interval-box span { flex: 1 1 auto; min-width: 0; }
+      #zoneRecordSettingBody .auto-interval-box input[type="number"],
+      #zoneRecordSettingBody .auto-interval-box select { width: 106px !important; max-width: 100%; flex-shrink: 0; box-sizing: border-box; }
+      #zoneRecordSettingBody .auto-btn-group { display: flex; width: 100%; }
+      #zoneRecordSettingBody .auto-btn-group button { width: 100%; box-sizing: border-box; }
+    }
 
     .form-group { margin-bottom: 12px; }
     label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
@@ -5841,7 +5852,7 @@ function getAccountsPage() {
       const selected = Array.isArray(acc.selectedDomains) ? acc.selectedDomains : [];
       const used = selected.map(s => String(s || '').trim().toLowerCase()).filter(d => d && visibleSet.has(d));
       if (used.length > 0) return used;
-      if (acc.domain) return String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+      if (acc.domain) return String(acc.domain).split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
       return [];
     }
 
@@ -6621,7 +6632,7 @@ function getAccountsPage() {
       const rows = document.querySelectorAll('#boundDomainList .dom-row-item');
       if (rows.length !== draftBoundDomains.length) return;
       rows.forEach((row, idx) => {
-        draftBoundDomains[idx].domain = row.querySelector('.dom-val-inp').value.trim().replace(/^https?:\\/\\//i, '').replace(/\\/$/, '').toLowerCase();
+        draftBoundDomains[idx].domain = row.querySelector('.dom-val-inp').value.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '').toLowerCase();
         draftBoundDomains[idx].show = row.querySelector('.dom-show-cb').checked;
       });
       const shownSet = new Set(draftBoundDomains.filter(d => d.show && d.domain).map(d => d.domain));
@@ -6989,7 +7000,7 @@ function getAccountsPage() {
           show: d.show === true
         }));
       } else if (acc.domain) {
-        draftBoundDomains = String(acc.domain).split(/[,，;；\\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map((d, idx) => ({
+        draftBoundDomains = String(acc.domain).split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map((d, idx) => ({
           id: 'dom_leg_' + idx,
           domain: d,
           show: true
