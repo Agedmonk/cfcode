@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161542"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161608"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -62,7 +62,6 @@ export default {
     if (path === "/api/deploy-pages" && request.method === "POST") return handleDeployPages(request, env);
     if (path === "/api/config" && request.method === "POST") return handleSaveConfig(request, env);
 
-    // 自动部署设置与规则 API
     // 自动部署设置与规则 API
     if (path === "/api/autodeploy") {
       if (request.method === "GET") return handleGetAutoDeploy(env);
@@ -5372,30 +5371,8 @@ function getAccountsPage() {
         </div>
       </div>
 
-      <!-- ==================== 缺省地址前缀模块 ==================== -->
-      <div class="zone-card" style="margin-bottom: 0;">
-        <div class="zone-header" data-zone="zonePrefixBody">
-          <div class="zone-title">🔗 缺省地址前缀 <span class="zone-badge" id="prefixCountBadge">0 个</span></div>
-          <div class="zone-header-right">
-            <span class="zone-arrow">▼</span>
-          </div>
-        </div>
-        <div id="zonePrefixBody" class="zone-body">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <select id="sysDefaultPrefixSelect" style="flex:1;">
-              <option value="">（无缺省前缀）</option>
-            </select>
-            <button id="btnOpenPrefixModal" class="btn-primary" style="padding: 9px 14px; font-size: 13px; flex-shrink: 0;">⚙️ 设置</button>
-          </div>
-          <p style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
-            部署时，若填写的源地址未以 http/https 开头，将自动在前面拼接当前选中的缺省前缀。<br>
-            点击右侧“设置”可对前缀进行新增、修改、删除与排序；新增或保存前缀时，若末尾不是 "/" 将自动补充。
-          </p>
-        </div>
-      </div>
-
       <!-- ==================== 部署记录设置模块 ==================== -->
-      <div class="zone-card" style="margin-top: 16px; margin-bottom: 0;">
+      <div class="zone-card" style="margin-bottom: 0;">
         <div class="zone-header" data-zone="zoneRecordSettingBody">
           <div class="zone-title">📋 部署记录设置 <span class="zone-badge" id="recordSettingBadge">上限 200 条 · 20条/页</span></div>
           <div class="zone-header-right">
@@ -5426,6 +5403,28 @@ function getAccountsPage() {
           </div>
           <p style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
             设置部署记录最大保留条数（填写 0 表示不限制记录总量）；同时可指定打开“部署记录”页面时的默认每页显示条数。
+          </p>
+        </div>
+      </div>
+
+      <!-- ==================== 缺省地址前缀模块 ==================== -->
+      <div class="zone-card" style="margin-top: 16px; margin-bottom: 0;">
+        <div class="zone-header" data-zone="zonePrefixBody">
+          <div class="zone-title">🔗 缺省地址前缀 <span class="zone-badge" id="prefixCountBadge">0 个</span></div>
+          <div class="zone-header-right">
+            <span class="zone-arrow">▼</span>
+          </div>
+        </div>
+        <div id="zonePrefixBody" class="zone-body">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <select id="sysDefaultPrefixSelect" style="flex:1;">
+              <option value="">（无缺省前缀）</option>
+            </select>
+            <button id="btnOpenPrefixModal" class="btn-primary" style="padding: 9px 14px; font-size: 13px; flex-shrink: 0;">⚙️ 设置</button>
+          </div>
+          <p style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
+            部署时，若填写的源地址未以 http/https 开头，将自动在前面拼接当前选中的缺省前缀。<br>
+            点击右侧“设置”可对前缀进行新增、修改、删除与排序；新增或保存前缀时，若末尾不是 "/" 将自动补充。
           </p>
         </div>
       </div>
@@ -8375,12 +8374,63 @@ function getRecordsPage() {
         renderRecords();
       });
     });
+	
+	function localizeJsonValue(val, keyToCnLabel, cnCollisionSet) {
+      if (Array.isArray(val)) {
+        return val.map(item => localizeJsonValue(item, keyToCnLabel, cnCollisionSet));
+      }
+      if (val && typeof val === 'object') {
+        const out = {};
+        Object.entries(val).forEach(([k, v]) => {
+          const baseCn = keyToCnLabel.get(k) || toChineseFieldName(k);
+          const finalKey = cnCollisionSet.has(baseCn) ? (baseCn + ' (' + k + ')') : baseCn;
+          if (!(finalKey in out)) {
+            out[finalKey] = localizeJsonValue(v, keyToCnLabel, cnCollisionSet);
+          } else {
+            out[baseCn + ' (' + k + ')'] = localizeJsonValue(v, keyToCnLabel, cnCollisionSet);
+          }
+        });
+        return out;
+      }
+      return val;
+    }
 
+    function buildLocalizedJsonRecords(list) {
+      const keyToCnLabel = new Map();
+      const cnToRawKeys = new Map();
+
+      const collectKeys = (node) => {
+        if (Array.isArray(node)) {
+          node.forEach(collectKeys);
+          return;
+        }
+        if (node && typeof node === 'object') {
+          Object.keys(node).forEach((k) => {
+            const cn = keyToCnLabel.get(k) || toChineseFieldName(k);
+            keyToCnLabel.set(k, cn);
+            if (!cnToRawKeys.has(cn)) cnToRawKeys.set(cn, new Set());
+            cnToRawKeys.get(cn).add(k);
+            collectKeys(node[k]);
+          });
+        }
+      };
+
+      collectKeys(list);
+
+      const cnCollisionSet = new Set();
+      cnToRawKeys.forEach((rawSet, cn) => {
+        if (rawSet.size > 1) cnCollisionSet.add(cn);
+      });
+
+      return list.map(rec => localizeJsonValue(rec, keyToCnLabel, cnCollisionSet));
+    }
+	
     document.getElementById('btnExportRecordsJson').addEventListener('click', () => {
       const list = getFilteredRecords();
       if (!list.length) return alert('暂无可导出的记录');
+      const localizedList = buildLocalizedJsonRecords(list);
       const stamp = formatLocalStamp();
-      downloadFile('deploy_records_' + stamp + '.json', JSON.stringify(list, null, 2), 'application/json;charset=utf-8');
+      downloadFile('deploy_records_' + stamp + '.json', JSON.stringify(localizedList, null, 2), 'application/json;charset=utf-8');
     });
 
     document.getElementById('btnExportRecordsXlsx').addEventListener('click', async () => {
