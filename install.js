@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161320"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161323"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7913,7 +7913,10 @@ function getRecordsPage() {
 		const srvTagStr = formatServerTagLabel(srvStr);
         const methodStr = getMethodLabel(rec);
         const domains = getDomainSummary(rec);
-
+		const triggerStr = getTriggerSourceLabel(rec);
+        const triggerPill = triggerStr
+          ? '<span class="rec-pill trg">⚡ ' + escapeRecHtml(triggerStr) + '</span>'
+          : '';
         const itemEl = document.createElement('div');
         itemEl.className = 'record-item';
 
@@ -7939,6 +7942,7 @@ function getRecordsPage() {
               '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
               '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
               '<span class="rec-pill mode">⚙️ ' + escapeRecHtml(methodStr) + '</span>' +
+			  triggerPill + 
               domPills +
             '</div>' +
             '<div class="record-tag-right">' +
