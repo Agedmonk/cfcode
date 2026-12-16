@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161418"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161422"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -8108,15 +8108,16 @@ function getRecordsPage() {
       });
     }
 
-    function formatLocalStamp(date = new Date()) {
+    function formatLocalStamp(date) {
+      const dObj = date || new Date();
       const pad = n => String(n).padStart(2, '0');
-      const y = date.getFullYear();
-      const m = pad(date.getMonth() + 1);
-      const d = pad(date.getDate());
-      const hh = pad(date.getHours());
-      const mm = pad(date.getMinutes());
-      const ss = pad(date.getSeconds());
-      return `${y}${m}${d}-${hh}${mm}${ss}`;
+      const y = dObj.getFullYear();
+      const m = pad(dObj.getMonth() + 1);
+      const d = pad(dObj.getDate());
+      const hh = pad(dObj.getHours());
+      const mm = pad(dObj.getMinutes());
+      const ss = pad(dObj.getSeconds());
+      return '' + y + m + d + '-' + hh + mm + ss;
     }
 
     async function exportRecordsXlsx(rows) {
