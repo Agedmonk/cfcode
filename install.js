@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161333"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161336"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7579,6 +7579,7 @@ function getRecordsPage() {
       method: '方式',
       mode: '方式',
       deployType: '部署方式',
+	  triggerSource: '部署方式',
       kvs: 'KV配置',
       kv: 'KV配置',
       kvItems: 'KV配置',
