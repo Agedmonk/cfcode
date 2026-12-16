@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161336"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161342"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7588,8 +7588,8 @@ function getRecordsPage() {
       kvBindings: 'KV绑定',
       kvBinding: 'KV变量',
       kvName: 'KV仓库',
-	  kvRepo: 'KV仓库',
       kvAction: 'KV处理方式',
+	  kvRepo: 'KV仓库',
       envs: '环境变量',
       env: '环境变量',
 	  envValues: '环境变量值',
@@ -8067,13 +8067,26 @@ function getRecordsPage() {
       });
     }
 
-    function escapeXml(str) {
+	function escapeXml(str) {
       return String(str == null ? '' : str)
+        // 移除 XML 1.0 不允许的控制字符（保留 \t \n \r）
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&apos;');
+    }
+
+    function toExcelColName(colIndexZeroBased) {
+      let n = colIndexZeroBased + 1;
+      let col = '';
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        col = String.fromCharCode(65 + rem) + col;
+        n = Math.floor((n - 1) / 26);
+      }
+      return col;
     }
 
     function exportRecordsXlsx(rows) {
@@ -8083,13 +8096,17 @@ function getRecordsPage() {
         return set;
       }, new Set()));
 
-      const buildRowXml = (cells) => '<row>' + cells.map(c =>
-        '<c t="inlineStr"><is><t>' + escapeXml(c) + '</t></is></c>'
-      ).join('') + '</row>';
+      const buildRowXml = (cells, rowNum) =>
+        '<row r="' + rowNum + '">' +
+        cells.map((c, colIdx) => {
+          const cellRef = toExcelColName(colIdx) + rowNum;
+          return '<c r="' + cellRef + '" t="inlineStr"><is><t>' + escapeXml(c) + '</t></is></c>';
+        }).join('') +
+        '</row>';
 
       const sheetRowsXml = [
-        buildRowXml(headers),
-        ...rows.map(r => buildRowXml(headers.map(h => r[h] ?? '')))
+        buildRowXml(headers, 1),
+        ...rows.map((r, idx) => buildRowXml(headers.map(h => r[h] ?? ''), idx + 2))
       ].join('');
 
       const worksheetXml = '<?xml version="1.0" encoding="UTF-8"?>' +
