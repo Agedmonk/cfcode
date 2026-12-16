@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612160056"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612160943"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -62,7 +62,6 @@ export default {
     if (path === "/api/deploy-pages" && request.method === "POST") return handleDeployPages(request, env);
     if (path === "/api/config" && request.method === "POST") return handleSaveConfig(request, env);
 
-    // 自动部署设置与规则 API
     // 自动部署设置与规则 API
     if (path === "/api/autodeploy") {
       if (request.method === "GET") return handleGetAutoDeploy(env);
@@ -143,7 +142,109 @@ const DEFAULT_PAGES_ZIP_URL = "https://raw.githubusercontent.com/Agedmonk/cfcode
 const ACCOUNTS_KEY = "accounts";
 const DEPLOY_RECORDS_KEY = "deploy_records";
 const AUTO_DEPLOY_KEY = "auto_deploy_config";
-const MAX_DEPLOY_RECORDS = 200;
+const DEFAULT_MAX_DEPLOY_RECORDS = 200;
+
+// ==================== 自动运行 Cron 表达式转换与 Cloudflare 写入 ====================
+function normalizeWorkerCronConfig(cronCfg) {
+  if (!cronCfg || typeof cronCfg !== "object") {
+    return { enabled: false, value: "", unit: "minute" };
+  }
+  const allowedUnits = ["minute", "hour", "day", "week", "month", "year"];
+  const unit = allowedUnits.includes(cronCfg.unit) ? cronCfg.unit : "minute";
+  const rawVal = String(cronCfg.value ?? "").trim();
+  return {
+    enabled: cronCfg.enabled === true,
+    value: rawVal,
+    unit
+  };
+}
+
+function buildCloudflareCronExpression(cronCfg) {
+  const cfg = normalizeWorkerCronConfig(cronCfg);
+  if (!cfg.enabled || !cfg.value) return "";
+  const num = parseInt(cfg.value, 10);
+  if (isNaN(num) || num <= 0) return "";
+
+  switch (cfg.unit) {
+    case "minute": {
+      if (num >= 60) {
+        const hrs = Math.max(1, Math.min(23, Math.floor(num / 60)));
+        return `0 */${hrs} * * *`;
+      }
+      return `*/${num} * * * *`;
+    }
+    case "hour": {
+      const hrs = Math.min(23, num);
+      return `0 */${hrs} * * *`;
+    }
+    case "day": {
+      const days = Math.min(31, num);
+      return days === 1 ? "0 0 * * *" : `0 0 */${days} * *`;
+    }
+    case "week": {
+      if (num === 1) return "0 0 * * 1";
+      const approxDays = Math.min(28, num * 7);
+      return `0 0 */${approxDays} * *`;
+    }
+    case "month": {
+      const months = Math.min(12, num);
+      return months === 1 ? "0 0 1 * *" : `0 0 1 */${months} *`;
+    }
+    case "year": {
+      return "0 0 1 1 *";
+    }
+    default:
+      return "";
+  }
+}
+
+async function applyWorkerCronTrigger(accountId, headers, workerName, cronCfg, log) {
+  const cfg = normalizeWorkerCronConfig(cronCfg);
+  if (!cfg.enabled || !cfg.value) return;
+  const cronExpr = buildCloudflareCronExpression(cfg);
+  if (!cronExpr) {
+    log(`[警告] 自动运行频率参数无效 (${cfg.value} ${cfg.unit})，跳过写入 Cron 触发器`);
+    return;
+  }
+
+  const unitLabelMap = { minute: "分钟", hour: "小时", day: "天", week: "周", month: "月", year: "年" };
+  log(`[自动运行] 正在为 Worker [${workerName}] 写入 Cron 触发器: 每 ${cfg.value} ${unitLabelMap[cfg.unit] || cfg.unit} (${cronExpr})...`);
+
+  try {
+    let existingCrons = [];
+    const getRes = await fetchWithTimeout(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/schedules`,
+      { headers },
+      15000
+    );
+    if (getRes.ok) {
+      const getData = await getRes.json();
+      if (getData.success && Array.isArray(getData.result?.schedules)) {
+        existingCrons = getData.result.schedules.map(s => s.cron).filter(Boolean);
+      }
+    }
+
+    const merged = Array.from(new Set([...existingCrons, cronExpr]));
+    const putPayload = merged.map(c => ({ cron: c }));
+    const putRes = await fetchWithTimeout(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/schedules`,
+      {
+        method: "PUT",
+        headers,
+        body: JSON.stringify(putPayload)
+      },
+      15000
+    );
+    const putData = await putRes.json();
+    if (putData.success) {
+      log(`[成功] Worker 自动运行 Cron 触发器已写入: ${merged.join(", ")}`);
+    } else {
+      log(`[警告] 写入 Worker Cron 触发器失败: ${JSON.stringify(putData.errors)}`);
+    }
+  } catch (err) {
+    log(`[警告] 写入 Worker Cron 触发器异常: ${err.message}`);
+  }
+}
 
 // ==================== 工具函数 ====================
 function formatBeijingTime(date = new Date()) {
@@ -526,6 +627,9 @@ async function runAutoDeployCheck(env, forceRun = false) {
       const subdomain = task.subdomain !== undefined && task.subdomain !== ""
         ? task.subdomain
         : (latestProj ? (latestProj.subdomain || "") : "");
+      const cronTrigger = task.type === "worker"
+        ? normalizeWorkerCronConfig(task.cronTrigger || (latestProj ? latestProj.cronTrigger : null))
+        : null;
 
       let allTargetsOk = true;
       for (const accIden of task.accountIdentifiers) {
@@ -558,7 +662,8 @@ async function runAutoDeployCheck(env, forceRun = false) {
           firstKv.binding,
           fullDomains,
           accCfEnabled,
-          kvs
+          kvs,
+          cronTrigger
         );
 
         const boundDomainsStr = Array.isArray(result.customDomains) ? result.customDomains.join(", ") : "";
@@ -730,7 +835,14 @@ async function getDeployRecords(env) {
 
 async function appendDeployRecord(env, record) {
   try {
-    const records = await getDeployRecords(env);
+    const [records, storedData] = await Promise.all([
+      getDeployRecords(env),
+      getStoredData(env)
+    ]);
+    const maxLimit = Number.isInteger(storedData.maxDeployRecords)
+      ? storedData.maxDeployRecords
+      : DEFAULT_MAX_DEPLOY_RECORDS;
+
     const kvItems = Array.isArray(record.kvItems) ? record.kvItems : [];
     const envItems = Array.isArray(record.envItems) ? record.envItems : [];
 
@@ -756,8 +868,8 @@ async function appendDeployRecord(env, record) {
       logs: Array.isArray(record.logs) ? record.logs.slice(-120) : []
     };
     records.unshift(entry);
-    if (records.length > MAX_DEPLOY_RECORDS) {
-      records.length = MAX_DEPLOY_RECORDS;
+    if (maxLimit > 0 && records.length > maxLimit) {
+      records.length = maxLimit;
     }
     await env.KV.put(DEPLOY_RECORDS_KEY, JSON.stringify(records));
   } catch (e) {
@@ -766,8 +878,16 @@ async function appendDeployRecord(env, record) {
 }
 
 async function handleGetRecords(env) {
-  const records = await getDeployRecords(env);
-  return new Response(JSON.stringify({ success: true, records }), { headers: { "Content-Type": "application/json" } });
+  const [records, storedData] = await Promise.all([
+    getDeployRecords(env),
+    getStoredData(env)
+  ]);
+  return new Response(JSON.stringify({
+    success: true,
+    records,
+    defaultRecordPageSize: storedData.defaultRecordPageSize || 20,
+    maxDeployRecords: Number.isInteger(storedData.maxDeployRecords) ? storedData.maxDeployRecords : DEFAULT_MAX_DEPLOY_RECORDS
+  }), { headers: { "Content-Type": "application/json" } });
 }
 
 async function handleClearRecords(env) {
@@ -1219,6 +1339,11 @@ async function getStoredData(env) {
       prefixes.unshift(defPref);
     }
     const activePrefix = defPref || (prefixes[0] || "");
+    const parsedMaxRec = parseInt(parsed.maxDeployRecords, 10);
+    const maxDeployRecords = (!isNaN(parsedMaxRec) && parsedMaxRec >= 0) ? parsedMaxRec : DEFAULT_MAX_DEPLOY_RECORDS;
+    const allowedPageSizes = [10, 20, 50, 100, "all"];
+    const rawPageSize = parsed.defaultRecordPageSize === "all" ? "all" : parseInt(parsed.defaultRecordPageSize, 10);
+    const defaultRecordPageSize = allowedPageSizes.includes(rawPageSize) ? rawPageSize : 20;
 
     return {
       accounts,
@@ -1226,15 +1351,26 @@ async function getStoredData(env) {
       pageProjects,
       projectGroups,
       defaultPrefix: activePrefix,
-      prefixes
+      prefixes,
+      maxDeployRecords,
+      defaultRecordPageSize
     };
   } catch {
-    return { accounts: [], workerProjects: [], pageProjects: [], projectGroups: [], defaultPrefix: "", prefixes: [] };
+    return {
+      accounts: [],
+      workerProjects: [],
+      pageProjects: [],
+      projectGroups: [],
+      defaultPrefix: "",
+      prefixes: [],
+      maxDeployRecords: DEFAULT_MAX_DEPLOY_RECORDS,
+      defaultRecordPageSize: 20
+    };
   }
 }
 
 // ==================== Worker 部署核心 ====================
-async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl, kvAction = 'keep', envs = [], kvBinding = '', customDomain = '', cfDomain = false, kvs = []) {
+async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl, kvAction = 'keep', envs = [], kvBinding = '', customDomain = '', cfDomain = false, kvs = [], cronTrigger = null) {
   const logs = [];
   const log = (msg) => logs.push(msg);
   let resolvedCfDomain = "";
@@ -1397,6 +1533,10 @@ async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl
     const dep = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}`, { method: "PUT", headers: { "Authorization": `Bearer ${apiToken}` }, body: form }, 20000)).json();
     if (!dep.success) throw new Error(`部署失败: ${JSON.stringify(dep.errors)}`);
     log(`[成功] 部署完成`);
+
+    if (cronTrigger && cronTrigger.enabled === true && String(cronTrigger.value || "").trim() !== "") {
+      await applyWorkerCronTrigger(accountId, headers, workerName, cronTrigger, log);
+    }
 
     resolvedCfDomain = await configureWorkerDevDomain(accountId, headers, workerName, !!cfDomain, log);
 
@@ -1831,11 +1971,11 @@ async function findAccountByIdOrIdentifier(env, accountId) {
 }
 
 // ==================== 统一部署分发 ====================
-async function deployByType(type, id, token, kv, name, source, kvAction = 'keep', envs = [], kvBinding = '', customDomain = '', cfDomain = false, kvs = []) {
+async function deployByType(type, id, token, kv, name, source, kvAction = 'keep', envs = [], kvBinding = '', customDomain = '', cfDomain = false, kvs = [], cronTrigger = null) {
   const t = String(type || "").toLowerCase();
   const src = source || "default";
   if (!t || !id || !token || !name) return { success: false, error: "参数缺失", logs: ["ERR"], status: 400, resolvedSourceUrl: src, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
-  if (t === "worker") return deployWorkerCore(id, token, kv || "", name, src, kvAction, envs, kvBinding, customDomain, !!cfDomain, kvs);
+  if (t === "worker") return deployWorkerCore(id, token, kv || "", name, src, kvAction, envs, kvBinding, customDomain, !!cfDomain, kvs, cronTrigger);
   if (t === "page" || t === "pages") return deployPagesCore(id, token, kv || "", name, src, kvAction, envs, kvBinding, kvs, customDomain);
   return { success: false, error: "type 无效", logs: ["ERR"], status: 400, resolvedSourceUrl: src, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
 }
@@ -1860,6 +2000,7 @@ async function handleUnifiedDeploy(request, env) {
       customDomain: b.customDomain || b.customdomain || b.domain || '',
       subdomain: b.subdomain || '',
       cfDomain: b.cfDomain,
+      cronTrigger: b.cronTrigger || null,
       serverLabel: b.serverLabel || '',
       triggerSource: b.triggerSource || 'API调用'
     };
@@ -1895,7 +2036,7 @@ async function handleUnifiedDeploy(request, env) {
 
   const prefix = await getSystemPrefix(env);
   p.source = processSourceUrl(p.source, prefix);
-  const result = await deployByType(p.type, p.id, resolvedToken, p.kv, p.name, p.source, p.kvAction, p.envs, p.kvBinding, p.customDomain, enableCf, p.kvs);
+  const result = await deployByType(p.type, p.id, resolvedToken, p.kv, p.name, p.source, p.kvAction, p.envs, p.kvBinding, p.customDomain, enableCf, p.kvs, p.cronTrigger);
 
   const isWorker = String(p.type || "").toLowerCase() === "worker";
   const boundDomainsStr = Array.isArray(result.customDomains) ? result.customDomains.join(", ") : "";
@@ -1977,7 +2118,7 @@ async function handleDeployWorker(request, env) {
   const codeUrl = processSourceUrl(b.codeUrl, prefix);
   const r = await deployWorkerCore(
     b.accountId, resolvedToken, b.kvName, b.workerName, codeUrl,
-    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.customDomain || '', enableCf, b.kvs || []
+    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.customDomain || '', enableCf, b.kvs || [], b.cronTrigger || null
   );
 
   const boundDomainsStr = Array.isArray(r.customDomains) ? r.customDomains.join(", ") : "";
@@ -2062,11 +2203,22 @@ async function handleSaveConfig(request, env) {
     }
     data.prefixes = prefixes;
     data.defaultPrefix = normalizedDefault || (prefixes[0] || "");
+    if (body.maxDeployRecords !== undefined) {
+      const m = parseInt(body.maxDeployRecords, 10);
+      data.maxDeployRecords = (!isNaN(m) && m >= 0) ? m : DEFAULT_MAX_DEPLOY_RECORDS;
+    }
+    if (body.defaultRecordPageSize !== undefined) {
+      const allowed = [10, 20, 50, 100, "all"];
+      const ps = body.defaultRecordPageSize === "all" ? "all" : parseInt(body.defaultRecordPageSize, 10);
+      data.defaultRecordPageSize = allowed.includes(ps) ? ps : 20;
+    }
     await env.KV.put(ACCOUNTS_KEY, JSON.stringify(data));
     return new Response(JSON.stringify({
       success: true,
       defaultPrefix: data.defaultPrefix,
-      prefixes: data.prefixes
+      prefixes: data.prefixes,
+      maxDeployRecords: data.maxDeployRecords ?? DEFAULT_MAX_DEPLOY_RECORDS,
+      defaultRecordPageSize: data.defaultRecordPageSize || 20
     }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
     return new Response(JSON.stringify({ success: false, error: e.message }), { status: 500 });
@@ -2839,6 +2991,35 @@ function getProjectDeployPage() {
                   '<span class="mini-label">项目子域名（可选）</span>' +
                   '<input type="text" class="mini-input pdep-subdomain" placeholder="如：abc（留空不绑定自定义域）" value="' + escapeHtml(proj.subdomain || '') + '">' +
                 '</div>' +
+                (type === 'worker' ? (function () {
+                  const cronCfg = (proj.cronTrigger && typeof proj.cronTrigger === 'object') ? proj.cronTrigger : { enabled: false, value: '', unit: 'minute' };
+                  const unitLabel = { minute: '分钟', hour: '小时', day: '天', week: '周', month: '月', year: '年' };
+                  const badgeTxt = (cronCfg.enabled && String(cronCfg.value || '').trim())
+                    ? ('每 ' + cronCfg.value + ' ' + (unitLabel[cronCfg.unit] || '分钟'))
+                    : '未启用';
+                  return '<div style="margin-bottom:8px; border:1px solid #e2e8f0; border-radius:6px; background:#fafbfc; overflow:hidden;">' +
+                    '<div class="pdep-cron-header" style="padding:6px 8px; background:#f1f5f9; cursor:pointer; display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:600; color:#334155; user-select:none;">' +
+                      '<span>⏱️ 自动运行 <span class="pdep-cron-badge" style="font-size:10.5px; color:#c2410c; background:#fff7ed; border:1px solid #fed7aa; padding:1px 6px; border-radius:99px; margin-left:4px; font-weight:normal;">' + escapeHtml(badgeTxt) + '</span></span>' +
+                      '<span class="pdep-cron-arrow" style="font-size:10px; color:#94a3b8;">▼</span>' +
+                    '</div>' +
+                    '<div class="pdep-cron-body" style="display:none; padding:8px; border-top:1px solid #e2e8f0; background:#fff;">' +
+                      '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                        '<label style="display:inline-flex; align-items:center; margin:0; cursor:pointer; font-size:12px; color:#1e293b;">' +
+                          '<input type="checkbox" class="pdep-cron-enabled"' + (cronCfg.enabled ? ' checked' : '') + '> 启用' +
+                        '</label>' +
+                        '<input type="number" class="mini-input pdep-cron-val" min="1" placeholder="频率" value="' + escapeHtml(cronCfg.value || '') + '" style="width:68px;">' +
+                        '<select class="mini-select pdep-cron-unit" style="width:68px; padding:6px 4px !important;">' +
+                          '<option value="minute"' + ((cronCfg.unit || 'minute') === 'minute' ? ' selected' : '') + '>分钟</option>' +
+                          '<option value="hour"' + (cronCfg.unit === 'hour' ? ' selected' : '') + '>小时</option>' +
+                          '<option value="day"' + (cronCfg.unit === 'day' ? ' selected' : '') + '>天</option>' +
+                          '<option value="week"' + (cronCfg.unit === 'week' ? ' selected' : '') + '>周</option>' +
+                          '<option value="month"' + (cronCfg.unit === 'month' ? ' selected' : '') + '>月</option>' +
+                          '<option value="year"' + (cronCfg.unit === 'year' ? ' selected' : '') + '>年</option>' +
+                        '</select>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>';
+                })() : '') +
                 '<div style="margin-bottom:4px;">' +
                   '<span class="mini-label">' + (type === 'worker' ? '代码源地址' : 'ZIP 文件地址') + '</span>' +
                   '<input type="text" class="mini-input pdep-source" placeholder="留空使用默认源或缺省前缀" value="' + escapeHtml(proj.codeUrl || '') + '">' +
@@ -3026,6 +3207,17 @@ function getProjectDeployPage() {
           });
         });
 
+        document.querySelectorAll('.pdep-cron-header').forEach(hdr => {
+          hdr.addEventListener('click', function () {
+            const body = this.nextElementSibling;
+            const arrow = this.querySelector('.pdep-cron-arrow');
+            if (!body) return;
+            const isOpen = body.style.display !== 'none';
+            body.style.display = isOpen ? 'none' : 'block';
+            if (arrow) arrow.textContent = isOpen ? '▼' : '▲';
+          });
+        });
+
         document.querySelectorAll('.pdep-save-proj-edit').forEach(btn => {
           btn.addEventListener('click', async function () {
             const type = this.dataset.type;
@@ -3046,7 +3238,8 @@ function getProjectDeployPage() {
               kvAction: edited.kvAction,
               envs: edited.envs,
               subdomain: edited.subdomain,
-              codeUrl: edited.codeUrl
+              codeUrl: edited.codeUrl,
+              ...(type === 'worker' ? { cronTrigger: edited.cronTrigger } : {})
             };
 
             const res = await fetch('/api/projects', {
@@ -3088,6 +3281,15 @@ function getProjectDeployPage() {
         const subdomain = nodeEl.querySelector('.pdep-subdomain').value.trim();
         const codeUrl = nodeEl.querySelector('.pdep-source').value.trim();
         const firstKv = kvs[0] || { binding: '', name: '', action: 'keep' };
+        let cronTrigger = baseProj.cronTrigger || { enabled: false, value: '', unit: 'minute' };
+        if (type === 'worker') {
+          const cEn = nodeEl.querySelector('.pdep-cron-enabled');
+          const cVal = nodeEl.querySelector('.pdep-cron-val');
+          const cUnit = nodeEl.querySelector('.pdep-cron-unit');
+          if (cEn && cVal && cUnit) {
+            cronTrigger = { enabled: cEn.checked, value: cVal.value.trim(), unit: cUnit.value };
+          }
+        }
 
         return {
           ...baseProj,
@@ -3097,7 +3299,8 @@ function getProjectDeployPage() {
           kvAction: firstKv.action,
           envs,
           subdomain,
-          codeUrl
+          codeUrl,
+          ...(type === 'worker' ? { cronTrigger } : {})
         };
       }
 
@@ -3168,6 +3371,7 @@ function getProjectDeployPage() {
               customDomain: fullDomains,
               subdomain: t.proj.subdomain || '',
               cfDomain: accCfEnabled,
+              ...(t.type === 'worker' ? { cronTrigger: t.proj.cronTrigger || null } : {}),
               serverLabel: t.account.identifier + (t.account.description ? ' - ' + t.account.description : '') + ' (' + t.account.accountId + ')',
               triggerSource: '按项目部署'
             };
@@ -4306,6 +4510,36 @@ function getAutoDeployPage() {
                   '<span class="mini-label">项目子域名（可选）</span>' +
                   '<input type="text" class="mini-input pdep-subdomain" placeholder="如：abc（留空不绑定自定义域）" value="' + escapeHtml(subVal) + '">' +
                 '</div>' +
+                (type === 'worker' ? (function () {
+                  const rawCron = (savedTask && savedTask.cronTrigger) ? savedTask.cronTrigger : (proj.cronTrigger || { enabled: false, value: '', unit: 'minute' });
+                  const cronCfg = (rawCron && typeof rawCron === 'object') ? rawCron : { enabled: false, value: '', unit: 'minute' };
+                  const unitLabel = { minute: '分钟', hour: '小时', day: '天', week: '周', month: '月', year: '年' };
+                  const badgeTxt = (cronCfg.enabled && String(cronCfg.value || '').trim())
+                    ? ('每 ' + cronCfg.value + ' ' + (unitLabel[cronCfg.unit] || '分钟'))
+                    : '未启用';
+                  return '<div style="margin-bottom:8px; border:1px solid #e2e8f0; border-radius:6px; background:#fafbfc; overflow:hidden;">' +
+                    '<div class="pdep-cron-header" style="padding:6px 8px; background:#f1f5f9; cursor:pointer; display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:600; color:#334155; user-select:none;">' +
+                      '<span>⏱️ 自动运行 <span class="pdep-cron-badge" style="font-size:10.5px; color:#c2410c; background:#fff7ed; border:1px solid #fed7aa; padding:1px 6px; border-radius:99px; margin-left:4px; font-weight:normal;">' + escapeHtml(badgeTxt) + '</span></span>' +
+                      '<span class="pdep-cron-arrow" style="font-size:10px; color:#94a3b8;">▼</span>' +
+                    '</div>' +
+                    '<div class="pdep-cron-body" style="display:none; padding:8px; border-top:1px solid #e2e8f0; background:#fff;">' +
+                      '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                        '<label style="display:inline-flex; align-items:center; margin:0; cursor:pointer; font-size:12px; color:#1e293b;">' +
+                          '<input type="checkbox" class="pdep-cron-enabled"' + (cronCfg.enabled ? ' checked' : '') + '> 启用' +
+                        '</label>' +
+                        '<input type="number" class="mini-input pdep-cron-val" min="1" placeholder="频率" value="' + escapeHtml(cronCfg.value || '') + '" style="width:68px;">' +
+                        '<select class="mini-select pdep-cron-unit" style="width:68px; padding:6px 4px !important;">' +
+                          '<option value="minute"' + ((cronCfg.unit || 'minute') === 'minute' ? ' selected' : '') + '>分钟</option>' +
+                          '<option value="hour"' + (cronCfg.unit === 'hour' ? ' selected' : '') + '>小时</option>' +
+                          '<option value="day"' + (cronCfg.unit === 'day' ? ' selected' : '') + '>天</option>' +
+                          '<option value="week"' + (cronCfg.unit === 'week' ? ' selected' : '') + '>周</option>' +
+                          '<option value="month"' + (cronCfg.unit === 'month' ? ' selected' : '') + '>月</option>' +
+                          '<option value="year"' + (cronCfg.unit === 'year' ? ' selected' : '') + '>年</option>' +
+                        '</select>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>';
+                })() : '') +
                 '<div style="margin-bottom:4px;">' +
                   '<span class="mini-label">' + (type === 'worker' ? '代码源地址' : 'ZIP 文件地址') + '</span>' +
                   '<input type="text" class="mini-input pdep-source" placeholder="留空使用默认源或缺省前缀" value="' + escapeHtml(srcVal) + '">' +
@@ -4480,6 +4714,17 @@ function getAutoDeployPage() {
           btn.addEventListener('click', function () { this.closest('.mini-row').remove(); });
         });
 
+        document.querySelectorAll('.pdep-cron-header').forEach(hdr => {
+          hdr.addEventListener('click', function () {
+            const body = this.nextElementSibling;
+            const arrow = this.querySelector('.pdep-cron-arrow');
+            if (!body) return;
+            const isOpen = body.style.display !== 'none';
+            body.style.display = isOpen ? 'none' : 'block';
+            if (arrow) arrow.textContent = isOpen ? '▼' : '▲';
+          });
+        });
+
         document.querySelectorAll('.pdep-save-proj-edit').forEach(btn => {
           btn.addEventListener('click', async function () {
             const type = this.dataset.type;
@@ -4493,7 +4738,8 @@ function getAutoDeployPage() {
             targetArr[idx] = {
               ...targetArr[idx],
               kvs: edited.kvs, kvBinding: edited.kvBinding, kvName: edited.kvName, kvAction: edited.kvAction,
-              envs: edited.envs, subdomain: edited.subdomain, codeUrl: edited.codeUrl
+              envs: edited.envs, subdomain: edited.subdomain, codeUrl: edited.codeUrl,
+              ...(type === 'worker' ? { cronTrigger: edited.cronTrigger } : {})
             };
             const res = await fetch('/api/projects', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -4525,8 +4771,17 @@ function getAutoDeployPage() {
         const subdomain = nodeEl.querySelector('.pdep-subdomain').value.trim();
         const codeUrl = nodeEl.querySelector('.pdep-source').value.trim();
         const firstKv = kvs[0] || { binding: '', name: '', action: 'keep' };
+        let cronTrigger = baseProj.cronTrigger || { enabled: false, value: '', unit: 'minute' };
+        if (type === 'worker') {
+          const cEn = nodeEl.querySelector('.pdep-cron-enabled');
+          const cVal = nodeEl.querySelector('.pdep-cron-val');
+          const cUnit = nodeEl.querySelector('.pdep-cron-unit');
+          if (cEn && cVal && cUnit) {
+            cronTrigger = { enabled: cEn.checked, value: cVal.value.trim(), unit: cUnit.value };
+          }
+        }
 
-        return { ...baseProj, kvs, kvBinding: firstKv.binding, kvName: firstKv.name, kvAction: firstKv.action, envs, subdomain, codeUrl };
+        return { ...baseProj, kvs, kvBinding: firstKv.binding, kvName: firstKv.name, kvAction: firstKv.action, envs, subdomain, codeUrl, ...(type === 'worker' ? { cronTrigger } : {}) };
       }
 
       document.getElementById('btnSetAutoDeploy').addEventListener('click', async function () {
@@ -4571,6 +4826,7 @@ function getAutoDeployPage() {
               envs: editedProj.envs,
               subdomain: editedProj.subdomain,
               codeUrl: editedProj.codeUrl,
+              ...(type === 'worker' ? { cronTrigger: editedProj.cronTrigger } : {}),
               accountIdentifiers: accIdentifiers
             });
           }
@@ -4893,6 +5149,42 @@ function getAccountsPage() {
         </div>
       </div>
 
+      <!-- ==================== 部署记录设置模块 ==================== -->
+      <div class="zone-card" style="margin-top: 16px; margin-bottom: 0;">
+        <div class="zone-header" data-zone="zoneRecordSettingBody">
+          <div class="zone-title">📋 部署记录设置 <span class="zone-badge" id="recordSettingBadge">上限 200 条 · 20条/页</span></div>
+          <div class="zone-header-right">
+            <span class="zone-arrow">▼</span>
+          </div>
+        </div>
+        <div id="zoneRecordSettingBody" class="zone-body">
+          <div class="auto-row">
+            <div class="auto-controls">
+              <label class="auto-interval-box" style="min-width: 220px;">
+                <span>保存记录上限（0为不限制）:</span>
+                <input type="number" id="maxDeployRecordsInput" min="0" max="100000" value="200">
+              </label>
+              <label class="auto-interval-box" style="min-width: 210px;">
+                <span>默认分页条数:</span>
+                <select id="defaultRecordPageSizeSelect" style="width: 110px; padding: 7px 8px; font-size: 13px; background: #fff;">
+                  <option value="10">10条</option>
+                  <option value="20" selected>20条</option>
+                  <option value="50">50条</option>
+                  <option value="100">100条</option>
+                  <option value="all">全部</option>
+                </select>
+              </label>
+            </div>
+            <div class="auto-btn-group">
+              <button id="btnSaveRecordSettings" type="button" class="btn-primary" style="padding: 7px 14px; font-size: 12.5px;">💾 保存设置</button>
+            </div>
+          </div>
+          <p style="font-size:12px; color:#94a3b8; margin-top:8px; line-height: 1.5;">
+            设置部署记录最大保留条数（填写 0 表示不限制记录总量）；同时可指定打开“部署记录”页面时的默认每页显示条数。
+          </p>
+        </div>
+      </div>
+
       ${renderNavAndFooter("accounts")}
     </div>
   </div>
@@ -5099,6 +5391,36 @@ function getAccountsPage() {
         <input type="text" id="pSubdomain" placeholder="例如：abc（为空不绑定自定义域名；非空时与“使用”域名拼接为 abc.域名 绑定）">
       </div>
 
+      <!-- Worker 项目专属：自动运行（Cron 触发器）设置，默认缩起 -->
+      <div class="sub-collapse" id="pCronWrap" style="margin-bottom:12px; display:none;">
+        <div class="sub-collapse-header" id="pCronHeader">
+          <span>⏱️ 自动运行 <span id="pCronStatusTag" class="zone-badge" style="margin-left:6px;">未启用</span></span>
+          <span class="sub-arrow" id="pCronArrow">▼</span>
+        </div>
+        <div id="pCronBody" class="sub-collapse-body">
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <label style="display:inline-flex; align-items:center; margin:0; cursor:pointer; color:#1e293b; font-weight:500;">
+              <input type="checkbox" id="pCronEnabled"> 启用
+            </label>
+            <div style="display:inline-flex; align-items:center; gap:6px; flex:1; min-width:200px;">
+              <span style="font-size:12.5px; color:#475569; white-space:nowrap;">运行频率:</span>
+              <input type="number" id="pCronValue" min="1" placeholder="输入数字" style="width:100px; padding:7px 8px;">
+              <select id="pCronUnit" style="width:90px; padding:7px 8px;">
+                <option value="minute">分钟</option>
+                <option value="hour">小时</option>
+                <option value="day">天</option>
+                <option value="week">周</option>
+                <option value="month">月</option>
+                <option value="year">年</option>
+              </select>
+            </div>
+          </div>
+          <div style="font-size:11px; color:#64748b; margin-top:6px;">
+            选择“启用”且运行频率非空时，部署 Worker 将自动向 Cloudflare Worker 触发器写入对应的 Cron 定时执行计划。
+          </div>
+        </div>
+      </div>
+
       <div class="form-group" style="border: 1px dashed #cbd5e1; padding: 10px; border-radius: 8px; background:#fafbfc;">
         <label style="color:#334155; margin-bottom:5px;">项目独立环境变量 (ENV) <span style="font-size:11px;color:#94a3b8;font-weight:normal;">同名变量优先覆盖组 ENV</span></label>
         <div id="projEnvList" style="display:flex; flex-direction:column; gap:6px;"></div>
@@ -5247,6 +5569,7 @@ function getAccountsPage() {
       zoneGroupBody: false,
       zoneAutoBody: false,
       zonePrefixBody: false,
+      zoneRecordSettingBody: false,
       hiddenWorker: false,
       hiddenPage: false,
       pgrpExpanded: {}
@@ -5454,6 +5777,13 @@ function getAccountsPage() {
           prefixList.unshift(sysDefaultPrefix);
         }
         renderPrefixDropdown();
+        const maxRecVal = Number.isInteger(data.maxDeployRecords) ? data.maxDeployRecords : 200;
+        const defPageVal = data.defaultRecordPageSize !== undefined ? String(data.defaultRecordPageSize) : '20';
+        const maxRecInput = document.getElementById('maxDeployRecordsInput');
+        const defPageSel = document.getElementById('defaultRecordPageSizeSelect');
+        if (maxRecInput) maxRecInput.value = maxRecVal;
+        if (defPageSel) defPageSel.value = defPageVal;
+        updateRecordSettingBadge(maxRecVal, defPageVal);
         renderAll();
       }
       if (autoRes && autoRes.ok) {
@@ -6013,6 +6343,40 @@ function getAccountsPage() {
         renderAll();
       } else {
         alert('保存分组失败');
+      }
+    });
+
+    function updateRecordSettingBadge(maxLimit, pageSizeVal) {
+      const badge = document.getElementById('recordSettingBadge');
+      if (!badge) return;
+      const limitStr = Number(maxLimit) === 0 ? '不限制' : ('上限 ' + maxLimit + ' 条');
+      const pageStr = pageSizeVal === 'all' ? '全部/页' : (pageSizeVal + '条/页');
+      badge.textContent = limitStr + ' · ' + pageStr;
+    }
+
+    document.getElementById('btnSaveRecordSettings').addEventListener('click', async function () {
+      const maxInput = document.getElementById('maxDeployRecordsInput');
+      const pageSel = document.getElementById('defaultRecordPageSizeSelect');
+      const maxVal = Math.max(0, parseInt(maxInput.value, 10) || 0);
+      maxInput.value = maxVal;
+      const pageVal = pageSel.value;
+
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          defaultPrefix: sysDefaultPrefix,
+          prefixes: prefixList,
+          maxDeployRecords: maxVal,
+          defaultRecordPageSize: pageVal === 'all' ? 'all' : parseInt(pageVal, 10)
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        updateRecordSettingBadge(data.maxDeployRecords, String(data.defaultRecordPageSize));
+        alert('✅ 部署记录设置已保存！');
+      } else {
+        alert('❌ 保存失败: ' + (data.error || '未知错误'));
       }
     });
 
@@ -6749,6 +7113,28 @@ function getAccountsPage() {
       if (arrow) arrow.textContent = open ? '▲' : '▼';
     }
 
+    function updateProjCronStatusTag() {
+      const tag = document.getElementById('pCronStatusTag');
+      if (!tag) return;
+      const en = document.getElementById('pCronEnabled')?.checked;
+      const val = (document.getElementById('pCronValue')?.value || '').trim();
+      const unit = document.getElementById('pCronUnit')?.value || 'minute';
+      const unitMap = { minute: '分钟', hour: '小时', day: '天', week: '周', month: '月', year: '年' };
+      tag.textContent = (en && val) ? ('每 ' + val + ' ' + (unitMap[unit] || unit)) : '未启用';
+    }
+
+    document.getElementById('pCronHeader').addEventListener('click', function () {
+      const body = document.getElementById('pCronBody');
+      const arrow = document.getElementById('pCronArrow');
+      if (!body) return;
+      const next = !body.classList.contains('active');
+      body.classList.toggle('active', next);
+      if (arrow) arrow.textContent = next ? '▲' : '▼';
+    });
+    document.getElementById('pCronEnabled').addEventListener('change', updateProjCronStatusTag);
+    document.getElementById('pCronValue').addEventListener('input', updateProjCronStatusTag);
+    document.getElementById('pCronUnit').addEventListener('change', updateProjCronStatusTag);
+
     document.getElementById('btnToggleProjServerCard').addEventListener('click', function () {
       const card = document.getElementById('projServerBindCard');
       const isOpen = card && card.style.display !== 'none';
@@ -6764,6 +7150,12 @@ function getAccountsPage() {
       document.getElementById('pUrlLabel').textContent = isWorker ? '代码源地址 (JS URL 或相对路径)' : 'ZIP 文件地址 (ZIP URL 或相对路径)';
       document.getElementById('pSubdomainWrap').style.display = 'block';
       document.getElementById('pSubdomainLabel').textContent = '项目子域名设置（可选）';
+      const cronWrap = document.getElementById('pCronWrap');
+      const cronBody = document.getElementById('pCronBody');
+      const cronArrow = document.getElementById('pCronArrow');
+      if (cronWrap) cronWrap.style.display = isWorker ? 'block' : 'none';
+      if (cronBody) cronBody.classList.remove('active');
+      if (cronArrow) cronArrow.textContent = '▼';
       document.getElementById('projKvList').innerHTML = '';
       document.getElementById('projEnvList').innerHTML = '';
 
@@ -6782,6 +7174,13 @@ function getAccountsPage() {
           document.getElementById('pSubdomain').value = proj.subdomain || '';
           document.getElementById('pShow').checked = proj.show !== false;
           (proj.envs || []).forEach(e => buildEnvRow('projEnvList', e.name, e.value, e.action));
+          if (isWorker) {
+            const cCfg = (proj.cronTrigger && typeof proj.cronTrigger === 'object') ? proj.cronTrigger : { enabled: false, value: '', unit: 'minute' };
+            document.getElementById('pCronEnabled').checked = cCfg.enabled === true;
+            document.getElementById('pCronValue').value = cCfg.value || '';
+            document.getElementById('pCronUnit').value = cCfg.unit || 'minute';
+            updateProjCronStatusTag();
+          }
         }
       } else {
         document.getElementById('pName').value = '';
@@ -6789,6 +7188,12 @@ function getAccountsPage() {
         document.getElementById('pCodeUrl').value = '';
         document.getElementById('pSubdomain').value = '';
         document.getElementById('pShow').checked = true;
+        if (isWorker) {
+          document.getElementById('pCronEnabled').checked = false;
+          document.getElementById('pCronValue').value = '';
+          document.getElementById('pCronUnit').value = 'minute';
+          updateProjCronStatusTag();
+        }
       }
 
       // 渲染项目弹窗内“绑定服务器”卡片（点击“绑定分组”后的“绑定服务器”展开卡片，上下分区默认缩起，原已绑定自动勾选）
@@ -6891,7 +7296,14 @@ function getAccountsPage() {
         codeUrl: document.getElementById('pCodeUrl').value.trim(),
         subdomain: document.getElementById('pSubdomain').value.trim(),
         envs,
-        show: document.getElementById('pShow').checked
+        show: document.getElementById('pShow').checked,
+        ...(isWorker ? {
+          cronTrigger: {
+            enabled: document.getElementById('pCronEnabled').checked,
+            value: document.getElementById('pCronValue').value.trim(),
+            unit: document.getElementById('pCronUnit').value || 'minute'
+          }
+        } : {})
       };
 
       const targetList = isWorker ? workerProjects : pageProjects;
@@ -7151,6 +7563,9 @@ function getRecordsPage() {
       method: '方式',
       mode: '方式',
       deployType: '部署方式',
+      triggerSource: '触发来源',
+      trigger: '触发方式',
+      source: '来源',
       kvs: 'KV配置',
       kv: 'KV配置',
       kvItems: 'KV配置',
@@ -7158,13 +7573,21 @@ function getRecordsPage() {
       kvConfig: 'KV配置',
       kvBindings: 'KV绑定',
       kvBinding: 'KV变量',
+      kvVar: 'KV变量',
+      kvRepo: 'KV仓库',
       kvName: 'KV仓库',
       kvAction: 'KV处理方式',
+      repo: 'KV仓库',
+      action: '操作策略',
+      isNew: '是否新增',
       envs: '环境变量',
       env: '环境变量',
+      envItems: '环境变量项',
       envList: '环境变量',
-      envVars: '环境变量',
+      envVars: '环境变量名',
+      envValues: '环境变量值',
       variables: '环境变量',
+      value: '变量值',
       customDomains: '自定义域名',
       customDomain: '自定义域名',
       selectedDomains: '已选域名',
@@ -7181,6 +7604,10 @@ function getRecordsPage() {
       scriptUrl: '脚本地址',
       prefix: '缺省前缀',
       defaultPrefix: '缺省前缀',
+      cronTrigger: '自动运行配置',
+      cron: '定时表达式',
+      unit: '时间单位',
+      enabled: '是否启用',
       message: '详情/消息',
       msg: '详情/消息',
       error: '错误信息',
@@ -7201,6 +7628,7 @@ function getRecordsPage() {
     const WORD_LABEL_MAP = {
       kv: 'KV',
       kvs: 'KV配置',
+      item: '项',
       items: '项',
       list: '列表',
       config: '配置',
@@ -7210,6 +7638,15 @@ function getRecordsPage() {
       envs: '环境变量',
       var: '变量',
       vars: '变量',
+      val: '值',
+      value: '值',
+      values: '值',
+      repo: '仓库',
+      action: '策略',
+      new: '新增',
+      is: '是否',
+      trigger: '触发',
+      source: '来源',
       domain: '域名',
       domains: '域名',
       custom: '自定义',
@@ -7266,10 +7703,28 @@ function getRecordsPage() {
         .split('_')
         .filter(Boolean);
 
-      if (tokens.length > 0 && tokens.every(t => WORD_LABEL_MAP[t.toLowerCase()] || /[\u4e00-\u9fa5]/.test(t))) {
-        return tokens.map(t => WORD_LABEL_MAP[t.toLowerCase()] || t).join('');
+      if (tokens.length > 0) {
+        const mapped = tokens.map(t => WORD_LABEL_MAP[t.toLowerCase()] || t);
+        if (mapped.some(m => /[\u4e00-\u9fa5]/.test(m))) {
+          return mapped.join('');
+        }
       }
       return rawKey;
+    }
+
+    function translateObjectKeysToChinese(obj) {
+      if (Array.isArray(obj)) {
+        return obj.map(item => translateObjectKeysToChinese(item));
+      }
+      if (obj && typeof obj === 'object') {
+        const out = {};
+        Object.entries(obj).forEach(([k, v]) => {
+          const cnKey = toChineseFieldName(k);
+          out[cnKey] = translateObjectKeysToChinese(v);
+        });
+        return out;
+      }
+      return obj;
     }
 
     function escapeRecHtml(text) {
@@ -7356,7 +7811,7 @@ function getRecordsPage() {
         return String(val);
       }
       try {
-        return JSON.stringify(val, null, 2);
+        return JSON.stringify(translateObjectKeysToChinese(val), null, 2);
       } catch (_) {
         return String(val);
       }
@@ -7491,7 +7946,9 @@ function getRecordsPage() {
           '</div>';
         }).join('');
 
-        const rawJsonStr = JSON.stringify(rec, null, 2);
+        const localizedCopyText = entries
+          .map(ent => ent.label + '：' + ent.valueText)
+          .join('\n');
         const domPillHtml = domStr ? '<span class="rec-pill dom">🌐 ' + escapeRecHtml(domStr) + '</span>' : '';
 
         item.innerHTML =
@@ -7531,7 +7988,7 @@ function getRecordsPage() {
         copyBtn.addEventListener('click', async (e) => {
           e.stopPropagation();
           try {
-            await navigator.clipboard.writeText(rawJsonStr);
+            await navigator.clipboard.writeText(localizedCopyText);
             copyBtn.textContent = '✅ 已复制';
             setTimeout(() => { copyBtn.textContent = '📋 复制详情'; }, 1500);
           } catch (_) {
@@ -7549,6 +8006,13 @@ function getRecordsPage() {
         const data = await res.json();
         if (data.success) {
           recordsData = Array.isArray(data.records) ? data.records : (Array.isArray(data.list) ? data.list : []);
+          if (data.defaultRecordPageSize !== undefined) {
+            pageSize = data.defaultRecordPageSize === 'all' ? 'all' : (parseInt(data.defaultRecordPageSize, 10) || 20);
+            document.querySelectorAll('#pageSizeBar .page-size-btn').forEach(b => {
+              const bVal = b.dataset.size === 'all' ? 'all' : parseInt(b.dataset.size, 10);
+              b.classList.toggle('active', bVal === pageSize);
+            });
+          }
           currentPage = 1;
           renderRecords();
         } else {
