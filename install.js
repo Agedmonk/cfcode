@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161422"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161441"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1382,21 +1382,26 @@ async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl
   const targetDomains = parseCustomDomainsInput(customDomain);
 
   try {
-    if (!codeUrl || codeUrl.trim() === "" || codeUrl.trim() === "default") codeUrl = DEFAULT_WORKER_CODE_URL;
+    const isDirect = typeof directCode === "string" && directCode.length > 0;
+    if (!isDirect && (!codeUrl || codeUrl.trim() === "" || codeUrl.trim() === "default")) {
+      codeUrl = DEFAULT_WORKER_CODE_URL;
+    }
     if (!accountId || !apiToken || !workerName) {
       return { success: false, error: "缺少必填参数", logs: ["ERR: 缺少必填参数"], status: 400, resolvedSourceUrl: codeUrl, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
     }
 
     const headers = { "Authorization": `Bearer ${apiToken}`, "Content-Type": "application/json" };
-    log(`[1/4] 拉取代码: ${codeUrl}`);
-    const res = await fetchWithTimeout(codeUrl, {}, 15000);
-    if (!res.ok) throw new Error(`拉取代码失败: HTTP ${res.status}`);
-    const workerCode = await res.text();
+    let workerCode = "";
+    if (isDirect) {
+      log(`[1/4] 使用本地代码/文本 (${codeUrl})`);
+      workerCode = directCode;
+    } else {
+      log(`[1/4] 拉取代码: ${codeUrl}`);
+      const res = await fetchWithTimeout(codeUrl, {}, 15000);
+      if (!res.ok) throw new Error(`拉取代码失败: HTTP ${res.status}`);
+      workerCode = await res.text();
+    }
     log(`[成功] 代码大小: ${workerCode.length} 字节`);
-
-    const isESM = workerCode.includes("export default");
-    let bindings = [];
-    let kvIdToTitleMap = new Map();
 
     log(`[2/4] 检查并处理原有配置(KV/ENV)...`);
     try {
@@ -1822,16 +1827,25 @@ async function deployPagesCore(accountId, apiToken, kvName, projectName, zipUrl,
   const targetDomains = parseCustomDomainsInput(customDomain);
 
   try {
-    if (!zipUrl || zipUrl.trim() === "" || zipUrl.trim() === "default") zipUrl = DEFAULT_PAGES_ZIP_URL;
+    const hasDirectZip = directZipBuf && directZipBuf.byteLength > 0;
+    if (!hasDirectZip && (!zipUrl || zipUrl.trim() === "" || zipUrl.trim() === "default")) {
+      zipUrl = DEFAULT_PAGES_ZIP_URL;
+    }
     if (!accountId || !apiToken || !projectName) {
       return { success: false, error: "缺少参数", logs: ["ERR: 缺少参数"], status: 400, resolvedSourceUrl: zipUrl, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
     }
 
     const headers = { "Authorization": `Bearer ${apiToken}`, "Content-Type": "application/json" };
-    log(`[1/6] 下载 ZIP: ${zipUrl}`);
-    const zipRes = await fetchWithTimeout(zipUrl, {}, 30000);
-    if (!zipRes.ok) throw new Error(`下载失败`);
-    const zipBuf = await zipRes.arrayBuffer();
+    let zipBuf;
+    if (hasDirectZip) {
+      log(`[1/6] 读取本地 ZIP (${zipUrl}, ${(directZipBuf.byteLength / 1024).toFixed(1)} KB)`);
+      zipBuf = directZipBuf;
+    } else {
+      log(`[1/6] 下载 ZIP: ${zipUrl}`);
+      const zipRes = await fetchWithTimeout(zipUrl, {}, 30000);
+      if (!zipRes.ok) throw new Error(`下载失败`);
+      zipBuf = await zipRes.arrayBuffer();
+    }
 
     log(`[2/6] 解压...`);
     const files = await extractZip(zipBuf);
@@ -2115,11 +2129,14 @@ async function handleDeployWorker(request, env) {
   const resolvedToken = b.apiToken || (matchedAcc ? getActiveApiToken(matchedAcc) : "");
   const serverDisplay = b.serverLabel || (matchedAcc ? `${matchedAcc.identifier}${matchedAcc.description ? ' - ' + matchedAcc.description : ''} (${b.accountId})` : (b.accountId || ""));
 
-  const prefix = await getSystemPrefix(env);
-  const codeUrl = processSourceUrl(b.codeUrl, prefix);
+  const hasDirectCode = typeof b.workerCode === "string" && b.workerCode.trim().length > 0;
+  const prefix = hasDirectCode ? "" : await getSystemPrefix(env);
+  const codeUrl = hasDirectCode ? (b.sourceLabel || "直接输入/本地文件") : processSourceUrl(b.codeUrl, prefix);
+
   const r = await deployWorkerCore(
     b.accountId, resolvedToken, b.kvName, b.workerName, codeUrl,
-    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.customDomain || '', enableCf, b.kvs || [], b.cronTrigger || null
+    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.customDomain || '', enableCf, b.kvs || [], b.cronTrigger || null,
+    hasDirectCode ? b.workerCode : null
   );
 
   const boundDomainsStr = Array.isArray(r.customDomains) ? r.customDomains.join(", ") : "";
@@ -2143,6 +2160,16 @@ async function handleDeployWorker(request, env) {
   return new Response(JSON.stringify(r), { status: r.status, headers: { "Content-Type": "application/json" } });
 }
 
+// Base64 转 ArrayBuffer 辅助函数 + 修改 handleDeployPages & deployPagesCore
+function base64ToArrayBuffer(base64) {
+  const clean = String(base64 || "").replace(/^data:.*;base64,/, "").replace(/\s+/g, "");
+  const binStr = atob(clean);
+  const len = binStr.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
+  return bytes.buffer;
+}
+
 async function handleDeployPages(request, env) {
   const startTime = Date.now();
   const b = await request.json().catch(() => ({}));
@@ -2150,11 +2177,15 @@ async function handleDeployPages(request, env) {
   const resolvedToken = b.apiToken || (matchedAcc ? getActiveApiToken(matchedAcc) : "");
   const serverDisplay = b.serverLabel || (matchedAcc ? `${matchedAcc.identifier}${matchedAcc.description ? ' - ' + matchedAcc.description : ''} (${b.accountId})` : (b.accountId || ""));
 
-  const prefix = await getSystemPrefix(env);
-  const zipUrl = processSourceUrl(b.zipUrl, prefix);
+  const hasLocalZip = typeof b.zipBase64 === "string" && b.zipBase64.length > 0;
+  const prefix = hasLocalZip ? "" : await getSystemPrefix(env);
+  const zipUrl = hasLocalZip ? (b.sourceLabel || "本地 ZIP 文件") : processSourceUrl(b.zipUrl, prefix);
+  const directZipBuf = hasLocalZip ? base64ToArrayBuffer(b.zipBase64) : null;
+
   const r = await deployPagesCore(
     b.accountId, resolvedToken, b.kvName, b.projectName, zipUrl,
-    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.kvs || [], b.customDomain || ''
+    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.kvs || [], b.customDomain || '',
+    directZipBuf
   );
 
   const boundDomainsStr = Array.isArray(r.customDomains) ? r.customDomains.join(", ") : "";
@@ -4043,144 +4074,344 @@ function getDashboardPage() {
 
 // ==================== 单独部署页面 ====================
 function getSingleDeployPage() {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>单独部署 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
-    .form-group { margin-bottom: 14px; }
-    label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: #475569; }
-    .radio-group { display: flex; gap: 20px; align-items: center; padding: 4px 0; }
-    .radio-label { display: inline-flex; align-items: center; cursor: pointer; font-size: 13px; margin-bottom: 0; }
-    .env-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
-    .env-row input { flex: 2; padding: 8px 10px !important; font-size: 12px !important; }
-    .env-row select { flex: 1; padding: 8px 6px !important; font-size: 12px !important; }
-    .remove-env-btn { background: #ef4444; color: #fff; border: none; border-radius: 6px; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; font-size: 12px; }
-    .remove-env-btn:hover { background: #dc2626; }
-    .add-env-btn { background: #e2e8f0; color: #475569; border: none; border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; }
-    .add-env-btn:hover { background: #cbd5e1; }
-    .cf-monitor-box { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 1.6; word-break: break-all; }
-    .cf-monitor-box.active { display: block; }
-    .deploy-btn { width: 100%; padding: 12px; font-size: 15px; margin-top: 10px; }
-  </style></head><body>
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cloudflare 单独部署</title>
+  <style>
+    :root { --primary: #f6821f; --primary-hover: #e07213; --bg: #f4f6f9; --card: #ffffff; --text: #1e293b; --border: #e2e8f0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 24px 16px; }
+    .container { max-width: 820px; margin: 0 auto; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .header h1 { font-size: 20px; display: flex; align-items: center; gap: 8px; }
+    .nav-group { display: flex; gap: 10px; }
+    .btn-nav { padding: 8px 14px; background: #fff; border: 1px solid var(--border); border-radius: 6px; text-decoration: none; color: #475569; font-size: 13px; font-weight: 500; transition: all 0.2s; }
+    .btn-nav:hover { border-color: var(--primary); color: var(--primary); }
+    .card { background: var(--card); border-radius: 10px; padding: 24px; box-shadow: 0 2px 10px rgba(0,0,0,0.04); margin-bottom: 20px; border: 1px solid var(--border); }
+    .form-group { margin-bottom: 16px; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #334155; }
+    input[type="text"], input[type="password"], select, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; outline: none; background: #fff; }
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(246,130,31,0.1); }
+    .radio-group { display: flex; gap: 18px; align-items: center; height: 38px; flex-wrap: wrap; }
+    .radio-label { display: flex; align-items: center; gap: 6px; font-weight: normal; cursor: pointer; font-size: 14px; }
+    .btn { background: var(--primary); color: #fff; border: none; padding: 11px 20px; border-radius: 6px; font-size: 15px; font-weight: 600; cursor: pointer; width: 100%; }
+    .btn:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn:disabled { background: #cbd5e1; cursor: not-allowed; }
+    .env-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+    .env-row { display: grid; grid-template-columns: 1fr 1.5fr auto; gap: 8px; }
+    .btn-sm { padding: 6px 12px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border); background: #f8fafc; cursor: pointer; }
+    .btn-del { color: #ef4444; border-color: #fecaca; background: #fef2f2; }
+    textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: #0f172a; color: #38bdf8; height: 320px; resize: vertical; line-height: 1.5; }
+    @media (max-width: 600px) { .form-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
   <div class="container">
+    <div class="header">
+      <h1>🚀 Cloudflare 单独部署</h1>
+      <div class="nav-group">
+        <a href="/manage" class="btn-nav">⚙️ 批量部署后台</a>
+        <a href="/logs" class="btn-nav">📋 部署记录</a>
+      </div>
+    </div>
+
     <div class="card">
-      ${renderPageHeader("🚀 单独部署")}
-      <div class="form-group">
-        <label>部署方式</label>
-        <div class="radio-group">
-          <label class="radio-label"><input type="radio" name="deployType" value="worker" checked> Worker</label>
-          <label class="radio-label"><input type="radio" name="deployType" value="pages"> Pages</label>
+      <div class="form-row">
+        <div class="form-group">
+          <label>选择已保存账号 (自动填充)</label>
+          <select id="accountSelect"><option value="">-- 手动输入 / 自定义 --</option></select>
+        </div>
+        <div class="form-group">
+          <label>部署类型</label>
+          <div class="radio-group">
+            <label class="radio-label"><input type="radio" name="deployType" value="worker" checked> Worker</label>
+            <label class="radio-label"><input type="radio" name="deployType" value="pages"> Pages (ZIP)</label>
+          </div>
         </div>
       </div>
-      <div class="form-group"><label>Account ID</label><input type="text" id="accountId" placeholder="32位账户 ID" required></div>
-      <div class="form-group">
-        <label>API Token</label>
-        <div class="pwd-wrap">
-          <input type="password" id="apiToken" placeholder="具备编辑权限的 Token" required>
-          <div class="pwd-toggle" onclick="togglePwd(this)">${EYE_CLOSED_SVG}</div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>Account ID</label>
+          <input type="text" id="accountId" placeholder="32位 Account ID">
+        </div>
+        <div class="form-group">
+          <label>API Token</label>
+          <input type="password" id="apiToken" placeholder="选账号后自动使用内置 Token">
         </div>
       </div>
-      <div class="form-group"><label id="projectNameLabel">Worker 名称</label><input type="text" id="projectName" placeholder="如 my-worker" required></div>
-      <div class="form-group">
-        <label>绑定 KV（可选）</label>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <input type="text" id="kvBinding" placeholder="KV 变量名(如KV)" style="flex:2;">
-          <input type="text" id="kvName" placeholder="KV 仓库名" style="flex:2.5;">
-          <select id="kvAction" disabled style="flex:1;"><option value="keep">保留</option><option value="clear">清空</option></select>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label id="projectNameLabel">Worker 名称</label>
+          <input type="text" id="projectName" placeholder="如 my-worker">
+        </div>
+        <div class="form-group">
+          <label>KV 绑定变量名 (可选)</label>
+          <input type="text" id="kvBinding" placeholder="如 KV (不绑定留空)">
         </div>
       </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>KV 空间名称 (可选)</label>
+          <input type="text" id="kvName" placeholder="如 my-kv (无需KV留空)">
+        </div>
+        <div class="form-group">
+          <label>若已存在同名 KV</label>
+          <div class="radio-group">
+            <label class="radio-label"><input type="radio" name="kvAction" value="keep" checked> 保留原数据</label>
+            <label class="radio-label"><input type="radio" name="kvAction" value="overwrite"> 覆盖 (重建)</label>
+          </div>
+        </div>
+      </div>
+
       <div class="form-group">
-        <label>环境变量 (ENV)（可选）</label>
-        <div id="singleEnvList"></div>
-        <button type="button" id="addSingleEnvBtn" class="add-env-btn">➕ 添加环境变量</button>
+        <label>代码 / 包来源方式</label>
+        <div class="radio-group" id="sourceModeGroup">
+          <label class="radio-label"><input type="radio" name="sourceMode" value="url" checked> 远程地址</label>
+          <label class="radio-label" id="modeEditorLabel"><input type="radio" name="sourceMode" value="editor"> 输入代码</label>
+          <label class="radio-label"><input type="radio" name="sourceMode" value="file"> 本地文件</label>
+        </div>
       </div>
-      <div class="form-group"><label id="sourceUrlLabel">代码源地址（可选）</label><input type="text" id="sourceUrl" placeholder="默认使用预设"></div>
-      <button id="btnDeploy" class="btn-primary deploy-btn">🚀 立即部署</button>
-      <div style="margin-top: 20px;">
-        <div id="cfMonitorBox" class="cf-monitor-box"></div>
-        <textarea id="logOutput" readonly placeholder="部署日志输出..."></textarea>
+
+      <div class="form-group" id="sourceUrlGroup">
+        <label id="sourceUrlLabel">代码源地址（可选）</label>
+        <input type="text" id="sourceUrl" placeholder="默认使用预设">
       </div>
-      ${renderNavAndFooter("single")}
+
+      <div class="form-group" id="sourceEditorGroup" style="display:none;">
+        <label>Worker 代码内容</label>
+        <textarea id="codeEditor" style="height: 240px;" placeholder="在此粘贴或编写 Worker 代码（支持 ES Module export default 或 Service Worker 格式）..."></textarea>
+      </div>
+
+      <div class="form-group" id="sourceFileGroup" style="display:none;">
+        <label id="sourceFileLabel">选择本地 Worker 脚本文件</label>
+        <input type="file" id="localFileInput" accept=".js,.mjs,.cjs,.ts,text/javascript,application/javascript" style="padding: 8px; background: #fafbfc; border: 1px solid var(--border); border-radius: 6px; width: 100%; font-size: 13px;">
+        <div id="localFileInfo" style="font-size: 12px; color: #64748b; margin-top: 6px;">未选择文件</div>
+      </div>
+
+      <div class="form-group">
+        <label>环境变量 (可选)</label>
+        <div class="env-list" id="envList"></div>
+        <button type="button" class="btn-sm" id="addEnvBtn">+ 添加环境变量</button>
+      </div>
+
+      <button class="btn" id="btnDeploy">开始部署</button>
+    </div>
+
+    <div class="card">
+      <label>部署实时日志</label>
+      <textarea id="logOutput" readonly placeholder="等待执行..."></textarea>
     </div>
   </div>
 
-  ${renderCommonModals()}
-
   <script>
-    ${GLOBAL_SCRIPT}
-    document.querySelectorAll('input[name="deployType"]').forEach(r => {
-      r.addEventListener('change', e => {
-        const isW = e.target.value === 'worker';
-        document.getElementById('projectNameLabel').textContent = isW ? 'Worker 名称' : 'Pages 项目名称';
-        document.getElementById('projectName').placeholder = isW ? '如 my-worker' : '如 my-pages';
-        document.getElementById('sourceUrlLabel').textContent = isW ? '代码源地址（可选）' : 'ZIP 文件地址（可选）';
-      });
-    });
+    let savedAccounts = [];
+    let loadedWorkerText = '';
+    let loadedWorkerFileName = '';
+    let loadedZipBase64 = '';
+    let loadedZipFileName = '';
 
-    const kvInput = document.getElementById('kvName');
-    const kvActionSelect = document.getElementById('kvAction');
-    kvInput.addEventListener('input', () => {
-      kvActionSelect.disabled = !kvInput.value.trim();
-    });
-
-    function addSingleEnvRow(name = '', val = '', action = 'keep') {
-      const list = document.getElementById('singleEnvList');
-      const div = document.createElement('div');
-      div.className = 'env-row';
-      div.innerHTML = '<input type="text" class="e-name" placeholder="变量名(如API_KEY)" value="' + name.replace(/"/g, '&quot;') + '">' +
-                      '<input type="text" class="e-val" placeholder="变量值" value="' + val.replace(/"/g, '&quot;') + '">' +
-                      '<select class="e-act"><option value="keep" ' + (action === 'keep' ? 'selected' : '') + '>同名保留原值</option><option value="replace" ' + (action === 'replace' ? 'selected' : '') + '>同名使用新值</option></select>' +
-                      '<button type="button" class="remove-env-btn" title="删除">✖</button>';
-      div.querySelector('.remove-env-btn').addEventListener('click', () => div.remove());
-      list.appendChild(div);
+    async function loadAccounts() {
+      try {
+        const res = await fetch('/api/accounts');
+        const data = await res.json();
+        savedAccounts = data.accounts || [];
+        const sel = document.getElementById('accountSelect');
+        savedAccounts.forEach((acc, idx) => {
+          const opt = document.createElement('option');
+          opt.value = idx;
+          opt.textContent = \`\${acc.identifier}\${acc.description ? ' - ' + acc.description : ''} (\${acc.accountId})\`;
+          sel.appendChild(opt);
+        });
+      } catch (e) {}
     }
-    document.getElementById('addSingleEnvBtn').addEventListener('click', () => addSingleEnvRow());
 
-    document.getElementById('btnDeploy').addEventListener('click', async function() {
-      const btn = this, output = document.getElementById('logOutput'), cfBox = document.getElementById('cfMonitorBox');
+    document.getElementById('accountSelect').addEventListener('change', function() {
+      const idx = this.value;
+      const tokenInput = document.getElementById('apiToken');
+      if (idx === '') {
+        document.getElementById('accountId').value = '';
+        tokenInput.value = '';
+        tokenInput.placeholder = '输入 API Token';
+      } else {
+        const acc = savedAccounts[idx];
+        document.getElementById('accountId').value = acc.accountId;
+        tokenInput.value = '';
+        tokenInput.placeholder = '已使用账号内置 Token（留空即可）';
+      }
+    });
+
+    function syncSourceModeUI() {
+      const deployType = document.querySelector('input[name="deployType"]:checked').value;
+      const isW = deployType === 'worker';
+      const modeEditorLabel = document.getElementById('modeEditorLabel');
+      let mode = document.querySelector('input[name="sourceMode"]:checked').value;
+
+      if (!isW) {
+        modeEditorLabel.style.display = 'none';
+        if (mode === 'editor') {
+          document.querySelector('input[name="sourceMode"][value="url"]').checked = true;
+          mode = 'url';
+        }
+      } else {
+        modeEditorLabel.style.display = 'flex';
+      }
+
+      document.getElementById('projectNameLabel').textContent = isW ? 'Worker 名称' : 'Pages 项目名称';
+      document.getElementById('projectName').placeholder = isW ? '如 my-worker' : '如 my-pages';
+      document.getElementById('sourceUrlLabel').textContent = isW ? '代码源地址（可选）' : 'ZIP 文件地址（可选）';
+
+      document.getElementById('sourceUrlGroup').style.display = mode === 'url' ? 'block' : 'none';
+      document.getElementById('sourceEditorGroup').style.display = (isW && mode === 'editor') ? 'block' : 'none';
+      document.getElementById('sourceFileGroup').style.display = mode === 'file' ? 'block' : 'none';
+
+      const fileInput = document.getElementById('localFileInput');
+      const fileLabel = document.getElementById('sourceFileLabel');
+      const fileInfo = document.getElementById('localFileInfo');
+      if (isW) {
+        fileLabel.textContent = '选择本地 Worker 脚本文件（.js / .mjs / .ts）';
+        fileInput.accept = '.js,.mjs,.cjs,.ts,text/javascript,application/javascript';
+        fileInfo.textContent = loadedWorkerFileName ? ('已载入: ' + loadedWorkerFileName + ' (' + loadedWorkerText.length + ' 字符)') : '未选择文件';
+      } else {
+        fileLabel.textContent = '选择本地 Pages 压缩包（.zip）';
+        fileInput.accept = '.zip,application/zip,application/x-zip-compressed';
+        fileInfo.textContent = loadedZipFileName ? ('已载入 ZIP: ' + loadedZipFileName) : '未选择文件';
+      }
+    }
+
+    document.querySelectorAll('input[name="deployType"], input[name="sourceMode"]').forEach(el => {
+      el.addEventListener('change', syncSourceModeUI);
+    });
+
+    document.getElementById('localFileInput').addEventListener('change', function(e) {
+      const file = e.target.files && e.target.files[0];
+      const deployType = document.querySelector('input[name="deployType"]:checked').value;
+      const infoEl = document.getElementById('localFileInfo');
+      if (!file) return;
+
+      if (deployType === 'worker') {
+        const reader = new FileReader();
+        reader.onload = function(ev) {
+          loadedWorkerText = ev.target.result || '';
+          loadedWorkerFileName = file.name;
+          infoEl.textContent = '已载入: ' + file.name + ' (' + loadedWorkerText.length + ' 字符)';
+        };
+        reader.readAsText(file, 'utf-8');
+      } else {
+        if (file.size > 25 * 1024 * 1024) {
+          alert('ZIP 文件较大（' + (file.size / 1024 / 1024).toFixed(1) + ' MB），Worker 请求体可能受限，建议控制在 20MB 以内。');
+        }
+        const reader = new FileReader();
+        reader.onload = function(ev) {
+          const bytes = new Uint8Array(ev.target.result);
+          let bin = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+          }
+          loadedZipBase64 = btoa(bin);
+          loadedZipFileName = file.name;
+          infoEl.textContent = '已载入 ZIP: ' + file.name + ' (' + (file.size / 1024).toFixed(1) + ' KB)';
+        };
+        reader.readAsArrayBuffer(file);
+      }
+    });
+
+    document.getElementById('addEnvBtn').addEventListener('click', () => {
+      const row = document.createElement('div');
+      row.className = 'env-row';
+      row.innerHTML = \`
+        <input type="text" placeholder="变量名 (如 ADMIN)" class="env-k">
+        <input type="text" placeholder="变量值" class="env-v">
+        <button type="button" class="btn-sm btn-del" onclick="this.parentElement.remove()">删除</button>
+      \`;
+      document.getElementById('envList').appendChild(row);
+    });
+
+    document.getElementById('btnDeploy').addEventListener('click', async () => {
+      const btn = document.getElementById('btnDeploy');
+      const logOutput = document.getElementById('logOutput');
       const type = document.querySelector('input[name="deployType"]:checked').value;
+      const sourceMode = document.querySelector('input[name="sourceMode"]:checked').value;
       const accountId = document.getElementById('accountId').value.trim();
       const apiToken = document.getElementById('apiToken').value.trim();
-      const kvBinding = document.getElementById('kvBinding').value.trim();
-      const kvName = kvInput.value.trim();
-      const kvAction = kvActionSelect.value;
       const projectName = document.getElementById('projectName').value.trim();
+      const kvBinding = document.getElementById('kvBinding').value.trim();
+      const kvName = document.getElementById('kvName').value.trim();
+      const kvAction = document.querySelector('input[name="kvAction"]:checked').value;
       const sourceUrl = document.getElementById('sourceUrl').value.trim();
 
+      if (!accountId || !projectName) return alert('请填写 Account ID 和项目名称');
+      const selIdx = document.getElementById('accountSelect').value;
+      if (selIdx === '' && !apiToken) return alert('请选择已保存账号或手动输入 API Token');
+
       const envs = [];
-      document.querySelectorAll('#singleEnvList .env-row').forEach(row => {
-        const name = row.querySelector('.e-name').value.trim();
-        const value = row.querySelector('.e-val').value.trim();
-        const action = row.querySelector('.e-act').value;
-        if (name) envs.push({ name, value, action });
+      document.querySelectorAll('#envList .env-row').forEach(r => {
+        const k = r.querySelector('.env-k').value.trim();
+        const v = r.querySelector('.env-v').value;
+        if (k) envs.push({ key: k, value: v });
       });
 
-      if (!accountId || !apiToken || !projectName) return alert('请填写必填字段 (Account ID, API Token, 项目名称)');
-      btn.disabled = true; output.value = '正在提交部署任务...\\n';
-      cfBox.innerHTML = ''; cfBox.classList.remove('active');
-
+      const kvs = (kvBinding && kvName) ? [{ binding: kvBinding, name: kvName }] : [];
       const endpoint = type === 'worker' ? '/api/deploy-worker' : '/api/deploy-pages';
-      const kvs = (kvName || kvBinding) ? [{ binding: kvBinding, name: kvName, action: kvAction }] : [];
-      const payload = type === 'worker'
-        ? { accountId, apiToken, kvBinding, kvName, kvAction, kvs, workerName: projectName, codeUrl: sourceUrl, envs, triggerSource: '单独部署' }
-        : { accountId, apiToken, kvBinding, kvName, kvAction, kvs, projectName, zipUrl: sourceUrl, envs, triggerSource: '单独部署' };
+
+      let payload;
+      if (type === 'worker') {
+        payload = { accountId, apiToken, kvBinding, kvName, kvAction, kvs, workerName: projectName, envs, triggerSource: '单独部署' };
+        if (sourceMode === 'editor') {
+          const codeText = document.getElementById('codeEditor').value;
+          if (!codeText.trim()) return alert('请在多行文本框中输入 Worker 代码');
+          payload.workerCode = codeText;
+          payload.sourceLabel = '文本框输入代码';
+        } else if (sourceMode === 'file') {
+          if (!loadedWorkerText.trim()) return alert('请先选择本地 Worker 代码文件');
+          payload.workerCode = loadedWorkerText;
+          payload.sourceLabel = '本地文件: ' + (loadedWorkerFileName || 'worker.js');
+        } else {
+          payload.codeUrl = sourceUrl;
+        }
+      } else {
+        payload = { accountId, apiToken, kvBinding, kvName, kvAction, kvs, projectName, envs, triggerSource: '单独部署' };
+        if (sourceMode === 'file') {
+          if (!loadedZipBase64) return alert('请先选择本地 ZIP 文件');
+          payload.zipBase64 = loadedZipBase64;
+          payload.sourceLabel = '本地文件: ' + (loadedZipFileName || 'pages.zip');
+        } else {
+          payload.zipUrl = sourceUrl;
+        }
+      }
+
+      btn.disabled = true;
+      btn.textContent = '部署执行中...';
+      logOutput.value = \`>>> 开始部署 [\${type.toUpperCase()}] \${projectName}...\\n\`;
 
       try {
         const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
         const data = await res.json();
-        output.value = (data.logs || []).join('\\n');
+        if (data.logs) logOutput.value += data.logs.join('\\n') + '\\n';
         if (data.success) {
-          output.value += '\\n\\n✅ 任务执行完毕！';
-          const parts = [];
-          if (type === 'worker' && data.cfDomain) parts.push('CF域名: ' + data.cfDomain);
-          if (Array.isArray(data.customDomains) && data.customDomains.length > 0) parts.push('自定义域名: ' + data.customDomains.join(', '));
-          if (parts.length > 0) {
-            cfBox.innerHTML = '<b>🌐 域名状态：</b> ' + parts.join(' | ');
-            cfBox.classList.add('active');
-          }
+          logOutput.value += \`\\n🎉 部署成功！访问地址: \${data.url}\`;
+        } else {
+          logOutput.value += \`\\n❌ 失败: \${data.error}\`;
         }
-      } catch (err) { output.value = '请求异常: ' + err.message; }
-      finally { btn.disabled = false; output.scrollTop = output.scrollHeight; }
+      } catch (e) {
+        logOutput.value += \`\\n❌ 请求异常: \${e.message}\`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '开始部署';
+      }
     });
+
+    loadAccounts();
   </script>
-</body></html>`;
+</body>
+</html>`;
 }
 
 // ==================== 自动部署页面（/autodeploy） ====================
