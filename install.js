@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161403"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161408"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7992,7 +7992,16 @@ function getRecordsPage() {
           const pItem = pageItems[parseInt(this.dataset.recIdx, 10)];
           const targetRec = pItem ? pItem.rec : null;
           if (!targetRec) return;
-          const text = JSON.stringify(targetRec, null, 2);
+          const cnObj = {};
+			Object.entries(targetRec).forEach(([k, v]) => {
+			  const cnKey = toChineseFieldName(k);
+			  if (!(cnKey in cnObj)) {
+				cnObj[cnKey] = v;
+			  } else {
+				cnObj[cnKey + ' (' + k + ')'] = v;
+			  }
+			});
+			const text = JSON.stringify(cnObj, null, 2);
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(() => alert('✅ 已复制记录详情')).catch(() => fallbackCopy(text));
           } else {
