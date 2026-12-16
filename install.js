@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161448"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161450"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -1824,35 +1824,41 @@ async function syncAndApplyPagesConfig(accountId, apiToken, projectName, kvName,
 }
 
 // ==================== Pages 部署核心 ====================
-async function deployPagesCore(accountId, apiToken, kvName, projectName, zipUrl, kvAction = 'keep', envs = [], kvBinding = '', kvs = [], customDomain = '') {
+async function deployPagesCore(
+  accountId,
+  apiToken,
+  kvName,
+  projectName,
+  zipUrl,
+  kvAction = 'keep',
+  envs = [],
+  kvBinding = '',
+  kvs = [],
+  customDomain = '',
+  directZipBuf = null
+) {
   const logs = [];
   const log = (msg) => logs.push(msg);
-  let actualDomain = `${projectName}.pages.dev`;
-  let projectDomainsList = [];
-  let trackedKvItems = [];
-  let trackedEnvItems = [];
-  const newlyBoundCustomDomains = [];
-  const kvConfigs = normalizeKvConfigs(kvs, kvName, kvAction, kvBinding);
-  const targetDomains = parseCustomDomainsInput(customDomain);
+  const hasDirectZip = directZipBuf && directZipBuf.byteLength > 0;
+
+  if (!hasDirectZip && (!zipUrl || zipUrl.trim() === "" || zipUrl.trim() === "default")) {
+    zipUrl = DEFAULT_PAGES_ZIP_URL;
+  }
+  if (!accountId || !apiToken || !projectName) {
+    return { success: false, error: "缺少参数", logs: ["ERR: 缺少参数"], status: 400, resolvedSourceUrl: zipUrl, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
+  }
 
   try {
-    const hasDirectZip = directZipBuf && directZipBuf.byteLength > 0;
-    if (!hasDirectZip && (!zipUrl || zipUrl.trim() === "" || zipUrl.trim() === "default")) {
-      zipUrl = DEFAULT_PAGES_ZIP_URL;
-    }
-    if (!accountId || !apiToken || !projectName) {
-      return { success: false, error: "缺少参数", logs: ["ERR: 缺少参数"], status: 400, resolvedSourceUrl: zipUrl, cfDomain: "", customDomains: [], kvItems: [], envItems: [] };
-    }
-
     const headers = { "Authorization": `Bearer ${apiToken}`, "Content-Type": "application/json" };
     let zipBuf;
+
     if (hasDirectZip) {
       log(`[1/6] 读取本地 ZIP (${zipUrl}, ${(directZipBuf.byteLength / 1024).toFixed(1)} KB)`);
       zipBuf = directZipBuf;
     } else {
       log(`[1/6] 下载 ZIP: ${zipUrl}`);
       const zipRes = await fetchWithTimeout(zipUrl, {}, 30000);
-      if (!zipRes.ok) throw new Error(`下载失败`);
+      if (!zipRes.ok) throw new Error(`下载失败: HTTP ${zipRes.status}`);
       zipBuf = await zipRes.arrayBuffer();
     }
 
@@ -2206,30 +2212,42 @@ async function handleDeployPages(request, env) {
   const directZipBuf = hasLocalZip ? base64ToArrayBuffer(b.zipBase64) : null;
 
   const r = await deployPagesCore(
-    b.accountId, resolvedToken, b.kvName, b.projectName, zipUrl,
-    b.kvAction || 'keep', b.envs || [], b.kvBinding || '', b.kvs || [], b.customDomain || '',
+    b.accountId,
+    resolvedToken,
+    b.kvName,
+    b.projectName,
+    zipUrl,
+    b.kvAction || 'keep',
+    b.envs || [],
+    b.kvBinding || '',
+    b.kvs || [],
+    b.customDomain || '',
     directZipBuf
   );
 
-  const boundDomainsStr = Array.isArray(r.customDomains) ? r.customDomains.join(", ") : "";
   await appendDeployRecord(env, {
-    time: formatBeijingTime(),
-    status: r.success ? "成功" : "失败",
-    server: serverDisplay,
-    method: "Pages",
-    projectName: b.projectName || "",
-    kvItems: r.kvItems || [],
-    envItems: r.envItems || [],
-    subdomain: b.subdomain || (typeof b.customDomain === "string" && b.customDomain.includes(".") ? b.customDomain.split(".")[0] : ""),
-    customDomains: boundDomainsStr,
-    cfDomain: r.cfDomain || (b.projectName ? `https://${b.projectName}.pages.dev` : ""),
-    sourceUrl: r.resolvedSourceUrl || zipUrl || DEFAULT_PAGES_ZIP_URL,
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    time: new Date().toISOString(),
+    durationMs: Date.now() - startTime,
+    type: "pages",
     triggerSource: b.triggerSource || "单独部署",
-    duration: `${((Date.now() - startTime) / 1000).toFixed(1)}s`,
+    accountId: b.accountId || "",
+    serverDisplay,
+    projectName: b.projectName || "",
+    sourceUrl: r.resolvedSourceUrl || zipUrl || "",
+    kvBinding: b.kvBinding || "",
+    kvName: b.kvName || "",
+    kvAction: b.kvAction || "keep",
+    envCount: Array.isArray(b.envs) ? b.envs.length : 0,
+    success: !!r.success,
+    url: r.url || "",
+    cfDomain: r.cfDomain || "",
+    customDomains: r.customDomains || [],
+    error: r.error || "",
     logs: r.logs || []
   });
 
-  return new Response(JSON.stringify(r), { status: r.status, headers: { "Content-Type": "application/json" } });
+  return jsonResp(r, r.status || (r.success ? 200 : 500));
 }
 
 // ==================== 账户与项目模板管理 API ====================
