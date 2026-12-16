@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161306"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161309"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7778,10 +7778,11 @@ function getRecordsPage() {
     }
 	
 	function getTriggerSourceLabel(rec) {
-      const raw = rec && rec.triggerSource;
-      if (raw === null || raw === undefined) return '';
-      return String(raw).trim();
-    }
+	  if (!rec || typeof rec !== 'object') return '';
+	  const raw = rec.triggerSource;
+	  if (raw === null || raw === undefined) return '';
+	  return String(raw).trim();
+	}
 	
     function formatValueForDetail(key, val) {
       if (val === null || val === undefined || val === '') return '-';
