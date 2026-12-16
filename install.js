@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161342"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161356"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -8067,172 +8067,39 @@ function getRecordsPage() {
       });
     }
 
-	function escapeXml(str) {
-      return String(str == null ? '' : str)
-        // 移除 XML 1.0 不允许的控制字符（保留 \t \n \r）
-        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
-    }
-
-    function toExcelColName(colIndexZeroBased) {
-      let n = colIndexZeroBased + 1;
-      let col = '';
-      while (n > 0) {
-        const rem = (n - 1) % 26;
-        col = String.fromCharCode(65 + rem) + col;
-        n = Math.floor((n - 1) / 26);
-      }
-      return col;
-    }
-
-    function exportRecordsXlsx(rows) {
-      if (!rows.length) return alert('暂无可导出的记录');
-      const headers = Array.from(rows.reduce((set, r) => {
-        Object.keys(r).forEach(k => set.add(k));
-        return set;
-      }, new Set()));
-
-      const buildRowXml = (cells, rowNum) =>
-        '<row r="' + rowNum + '">' +
-        cells.map((c, colIdx) => {
-          const cellRef = toExcelColName(colIdx) + rowNum;
-          return '<c r="' + cellRef + '" t="inlineStr"><is><t>' + escapeXml(c) + '</t></is></c>';
-        }).join('') +
-        '</row>';
-
-      const sheetRowsXml = [
-        buildRowXml(headers, 1),
-        ...rows.map((r, idx) => buildRowXml(headers.map(h => r[h] ?? ''), idx + 2))
-      ].join('');
-
-      const worksheetXml = '<?xml version="1.0" encoding="UTF-8"?>' +
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
-        sheetRowsXml +
-        '</sheetData></worksheet>';
-
-      const workbookXml = '<?xml version="1.0" encoding="UTF-8"?>' +
-        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-        '<sheets><sheet name="部署记录" sheetId="1" r:id="rId1"/></sheets></workbook>';
-
-      const relsXml = '<?xml version="1.0" encoding="UTF-8"?>' +
-        '<relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></relationships>';
-
-      const rootRelsXml = '<?xml version="1.0" encoding="UTF-8"?>' +
-        '<relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></relationships>';
-
-      const contentTypesXml = '<?xml version="1.0" encoding="UTF-8"?>' +
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
-        '<Default Extension="xml" ContentType="application/xml"/>' +
-        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>';
-
-      const zipBytes = createStoredZip([
-        { name: '[Content_Types].xml', data: new TextEncoder().encode(contentTypesXml) },
-        { name: '_rels/.rels', data: new TextEncoder().encode(rootRelsXml) },
-        { name: 'xl/workbook.xml', data: new TextEncoder().encode(workbookXml) },
-        { name: 'xl/_rels/workbook.xml.rels', data: new TextEncoder().encode(relsXml) },
-        { name: 'xl/worksheets/sheet1.xml', data: new TextEncoder().encode(worksheetXml) }
-      ]);
-
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-      downloadFile('deploy_records_' + stamp + '.xlsx', zipBytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    }
-
-    const CRC32_TABLE = (() => {
-      const table = new Uint32Array(256);
-      for (let i = 0; i < 256; i++) {
-        let c = i;
-        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-        table[i] = c >>> 0;
-      }
-      return table;
-    })();
-
-    function crc32(bytes) {
-      let crc = 0xFFFFFFFF;
-      for (let i = 0; i < bytes.length; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
-      return (crc ^ 0xFFFFFFFF) >>> 0;
-    }
-
-    function createStoredZip(entries) {
-      const encoder = new TextEncoder();
-      const localParts = [];
-      const centralParts = [];
-      let offset = 0;
-
-      entries.forEach(entry => {
-        const nameBytes = encoder.encode(entry.name);
-        const dataBytes = entry.data;
-        const sum = crc32(dataBytes);
-
-        const localHeader = new Uint8Array(30 + nameBytes.length);
-        const lv = new DataView(localHeader.buffer);
-        lv.setUint32(0, 0x04034b50, true);
-        lv.setUint16(4, 20, true);
-        lv.setUint16(6, 0x0800, true);
-        lv.setUint16(8, 0, true);
-        lv.setUint16(10, 0, true);
-        lv.setUint16(12, 0, true);
-        lv.setUint32(14, sum, true);
-        lv.setUint32(18, dataBytes.length, true);
-        lv.setUint32(22, dataBytes.length, true);
-        lv.setUint16(26, nameBytes.length, true);
-        lv.setUint16(28, 0, true);
-        localHeader.set(nameBytes, 30);
-
-        localParts.push(localHeader, dataBytes);
-
-        const centralHeader = new Uint8Array(46 + nameBytes.length);
-        const cv = new DataView(centralHeader.buffer);
-        cv.setUint32(0, 0x02014b50, true);
-        cv.setUint16(4, 20, true);
-        cv.setUint16(6, 20, true);
-        cv.setUint16(8, 0x0800, true);
-        cv.setUint16(10, 0, true);
-        cv.setUint16(12, 0, true);
-        cv.setUint16(14, 0, true);
-        cv.setUint32(16, sum, true);
-        cv.setUint32(20, dataBytes.length, true);
-        cv.setUint32(24, dataBytes.length, true);
-        cv.setUint16(28, nameBytes.length, true);
-        cv.setUint16(30, 0, true);
-        cv.setUint16(32, 0, true);
-        cv.setUint16(34, 0, true);
-        cv.setUint16(36, 0, true);
-        cv.setUint32(38, 0, true);
-        cv.setUint32(42, offset, true);
-        centralHeader.set(nameBytes, 46);
-
-        centralParts.push(centralHeader);
-        offset += localHeader.length + dataBytes.length;
+    function ensureXlsxLoaded() {
+      if (typeof XLSX !== 'undefined') return Promise.resolve(true);
+      const urls = [
+        'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+        'https://cdn.jsdelivr.net/npm/xlsx@0.20.3/dist/xlsx.full.min.js'
+      ];
+      return new Promise((resolve) => {
+        let idx = 0;
+        const tryNext = () => {
+          if (typeof XLSX !== 'undefined') return resolve(true);
+          if (idx >= urls.length) return resolve(false);
+          const s = document.createElement('script');
+          s.src = urls[idx++];
+          s.onload = () => resolve(typeof XLSX !== 'undefined');
+          s.onerror = tryNext;
+          document.head.appendChild(s);
+        };
+        tryNext();
       });
+    }
 
-      const centralSize = centralParts.reduce((acc, p) => acc + p.length, 0);
-      const eocd = new Uint8Array(22);
-      const ev = new DataView(eocd.buffer);
-      ev.setUint32(0, 0x06054b50, true);
-      ev.setUint16(4, 0, true);
-      ev.setUint16(6, 0, true);
-      ev.setUint16(8, entries.length, true);
-      ev.setUint16(10, entries.length, true);
-      ev.setUint32(12, centralSize, true);
-      ev.setUint32(16, offset, true);
-      ev.setUint16(20, 0, true);
-
-      const totalLen = offset + centralSize + eocd.length;
-      const out = new Uint8Array(totalLen);
-      let pos = 0;
-      localParts.forEach(p => { out.set(p, pos); pos += p.length; });
-      centralParts.forEach(p => { out.set(p, pos); pos += p.length; });
-      out.set(eocd, pos);
-      return out;
+    async function exportRecordsXlsx(rows) {
+      if (!rows.length) return alert('暂无可导出的记录');
+      const ok = await ensureXlsxLoaded();
+      if (!ok || typeof XLSX === 'undefined') {
+        alert('未检测到 XLSX 导出组件，且未能从网络加载 SheetJS');
+        return;
+      }
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(rows);
+      XLSX.utils.book_append_sheet(wb, ws, '部署记录');
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      XLSX.writeFile(wb, 'deploy_records_' + stamp + '.xlsx');
     }
 
     document.getElementById('recSearchInput').addEventListener('input', () => { currentPage = 1; renderRecords(); });
@@ -8255,13 +8122,14 @@ function getRecordsPage() {
       downloadFile('deploy_records_' + stamp + '.json', JSON.stringify(list, null, 2), 'application/json;charset=utf-8');
     });
 
-    document.getElementById('btnExportRecordsXlsx').addEventListener('click', () => {
+    document.getElementById('btnExportRecordsXlsx').addEventListener('click', async () => {
       const list = getFilteredRecords();
       const rows = buildExportRows(list);
-      exportRecordsXlsx(rows);
+      await exportRecordsXlsx(rows);
     });
 
     loadRecords();
   </script>
 </body></html>`;
 }
+```[cite: 1, 2]
