@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161328"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161333"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7587,9 +7587,11 @@ function getRecordsPage() {
       kvBindings: 'KV绑定',
       kvBinding: 'KV变量',
       kvName: 'KV仓库',
+	  kvRepo: 'KV仓库',
       kvAction: 'KV处理方式',
       envs: '环境变量',
       env: '环境变量',
+	  envValues: '环境变量值',
       envList: '环境变量',
       envVars: '环境变量',
       variables: '环境变量',
