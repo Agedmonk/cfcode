@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161148"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161156"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -5028,6 +5028,65 @@ function getAccountsPage() {
     .sub-inner-body.active { display: block; }
 
     .list-item-card { display: flex; gap: 6px; align-items: center; background: #f8fafc; border: 1px solid #e2e8f0; padding: 7px 8px; border-radius: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+	
+	/* 防止 flex / grid 子元素因内容过长撑破容器 */
+	#zoneRecordSettingBody .auto-controls > * {
+	  max-width: 100%;
+	  min-width: 0;
+	}
+
+	#zoneRecordSettingBody .auto-interval-box input,
+	#zoneRecordSettingBody .auto-interval-box select {
+	  max-width: 100%;
+	  box-sizing: border-box;
+	}
+
+	@media (max-width: 600px) {
+	  #zoneRecordSettingBody .auto-row {
+		flex-direction: column;
+		align-items: stretch;
+		padding: 10px 12px;
+		gap: 10px;
+	  }
+
+	  #zoneRecordSettingBody .auto-controls {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+		width: 100%;
+	  }
+
+	  #zoneRecordSettingBody .auto-interval-box {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		width: 100%;
+		min-width: 0 !important;
+		white-space: normal;
+		flex-shrink: 1;
+		gap: 8px;
+	  }
+
+	  #zoneRecordSettingBody .auto-interval-box > span {
+		flex: 1;
+		min-width: 0;
+		line-height: 1.35;
+	  }
+
+	  #zoneRecordSettingBody .auto-interval-box input[type="number"],
+	  #zoneRecordSettingBody .auto-interval-box select {
+		width: 104px !important;
+		flex-shrink: 0;
+	  }
+
+	  #zoneRecordSettingBody .auto-btn-group {
+		width: 100%;
+	  }
+
+	  #zoneRecordSettingBody .auto-btn-group button {
+		width: 100%;
+	  }
+	}
   </style></head><body>
   <div class="container">
     <div class="card">
