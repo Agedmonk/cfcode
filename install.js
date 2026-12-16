@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612161323"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612161328"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -7937,12 +7937,12 @@ function getRecordsPage() {
           '<div class="record-tag-bar" data-rec-id="' + escapeRecHtml(recId) + '">' +
             '<div class="record-tag-main">' +
               '<span class="rec-pill seq">#' + seqNum + '</span>' +
-              '<span class="rec-pill ' + st.cls + '">' + escapeRecHtml(st.text) + '</span>' +
-              '<span class="rec-pill time">🕒 ' + escapeRecHtml(timeStr) + '</span>' +
-              '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
-              '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
-              '<span class="rec-pill mode">⚙️ ' + escapeRecHtml(methodStr) + '</span>' +
+			  '<span class="rec-pill time">🕒 ' + escapeRecHtml(timeStr) + '</span>' +
+			  '<span class="rec-pill proj">📦 ' + escapeRecHtml(projStr) + '</span>' +
 			  triggerPill + 
+              '<span class="rec-pill ' + st.cls + '">' + escapeRecHtml(st.text) + '</span>' +
+              '<span class="rec-pill srv">🖥️ ' + escapeRecHtml(srvTagStr) + '</span>' +
+              '<span class="rec-pill mode">⚙️ ' + escapeRecHtml(methodStr) + '</span>' +		  
               domPills +
             '</div>' +
             '<div class="record-tag-right">' +
