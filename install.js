@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612171628"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612170200"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -63,15 +63,15 @@ export default {
     if (path === "/api/config" && request.method === "POST") return handleSaveConfig(request, env);
 
     // 自动部署设置与规则 API
-    if (path === "/api/automatic") {
+    if (path === "/api/autodeploy") {
       if (request.method === "GET") return handleGetAutoDeploy(env);
       if (request.method === "POST") return handleSaveAutoDeployRules(request, env);
       if (request.method === "DELETE") return handleClearAutoDeployRules(env);
     }
-    if (path === "/api/automatic/settings" && request.method === "POST") {
+    if (path === "/api/autodeploy/settings" && request.method === "POST") {
       return handleSaveAutoDeploySettings(request, env);
     }
-    if (path === "/api/automatic/run" && request.method === "POST") {
+    if (path === "/api/autodeploy/run" && request.method === "POST") {
       return handleManualTriggerAutoDeploy(env);
     }
 
@@ -82,12 +82,12 @@ export default {
 
     if (path === "/api/usage" && request.method === "GET") return handleGetUsage(url, env);
 
-    if (path === "/api/system") {
+    if (path === "/api/accounts") {
       if (request.method === "GET") return handleGetAccounts(env);
       if (request.method === "POST") return handlePostAccount(request, env);
       if (request.method === "DELETE") return handleDeleteAccount(url, env);
     }
-    if (path === "/api/system/reorder" && request.method === "POST") {
+    if (path === "/api/accounts/reorder" && request.method === "POST") {
       try {
         const body = await request.json();
         await saveAccountsList(env, body.accounts);
@@ -100,28 +100,28 @@ export default {
       return handleSaveGlobalProjects(request, env);
     }
 
-    if (path === "/api/system/backup") {
+    if (path === "/api/accounts/backup") {
       if (request.method === "GET") return handleListBackups(env);
       if (request.method === "POST") return handleCreateBackup(env);
     }
-    if (path === "/api/system/restore" && request.method === "POST") return handleRestoreBackup(request, env);
-    if (path === "/api/system/export" && request.method === "GET") return handleExportAll(env);
-    if (path === "/api/system/import" && request.method === "POST") return handleImportAll(request, env);
+    if (path === "/api/accounts/restore" && request.method === "POST") return handleRestoreBackup(request, env);
+    if (path === "/api/accounts/export" && request.method === "GET") return handleExportAll(env);
+    if (path === "/api/accounts/import" && request.method === "POST") return handleImportAll(request, env);
 
     // 页面路由
     if (path === "/" || path === "/index.html" || path === "/projects") {
       return new Response(getProjectDeployPage(), { headers: { "Content-Type": "text/html;charset=UTF-8" } });
     }
-    if (path === "/servers") {
+    if (path === "/dashboard") {
       return new Response(getDashboardPage(), { headers: { "Content-Type": "text/html;charset=UTF-8" } });
     }
-    if (path === "/automatic") {
+    if (path === "/autodeploy") {
       return new Response(getAutoDeployPage(), { headers: { "Content-Type": "text/html;charset=UTF-8" } });
     }
-    if (path === "/manual") {
+    if (path === "/single") {
       return new Response(getSingleDeployPage(), { headers: { "Content-Type": "text/html;charset=UTF-8" } });
     }
-    if (path === "/system") {
+    if (path === "/accounts") {
       return new Response(getAccountsPage(), { headers: { "Content-Type": "text/html;charset=UTF-8" } });
     }
     if (path === "/records") {
@@ -213,7 +213,7 @@ async function applyWorkerCronTrigger(accountId, headers, workerName, cronCfg, l
   try {
     let existingCrons = [];
     const getRes = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/workers/scripts/${workerName}/schedules`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/schedules`,
       { headers },
       15000
     );
@@ -227,7 +227,7 @@ async function applyWorkerCronTrigger(accountId, headers, workerName, cronCfg, l
     const merged = Array.from(new Set([...existingCrons, cronExpr]));
     const putPayload = merged.map(c => ({ cron: c }));
     const putRes = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/workers/scripts/${workerName}/schedules`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/schedules`,
       {
         method: "PUT",
         headers,
@@ -916,7 +916,7 @@ async function fetchAllKvNamespacesMap(accountId, headers) {
   while (page <= 10) {
     try {
       const res = await fetchWithTimeout(
-        `https://api.cloudflare.com/client/v4/system/${accountId}/storage/kv/namespaces?per_page=100&page=${page}`,
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces?per_page=100&page=${page}`,
         { headers },
         12000
       );
@@ -942,7 +942,7 @@ async function findKvNamespaceByTitle(accountId, headers, targetTitle) {
   let page = 1;
   while (page <= 10) {
     const res = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/storage/kv/namespaces?per_page=100&page=${page}`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces?per_page=100&page=${page}`,
       { headers },
       15000
     );
@@ -966,15 +966,15 @@ async function resolveKvNamespaceId(accountId, headers, targetKvName, kvAction, 
       return existing.id;
     } else {
       log(`[提示] 找到已存在同名 KV [${existing.title}]，执行清空策略 (先删后建)...`);
-      const del = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/storage/kv/namespaces/${existing.id}`, { method: "DELETE", headers }, 15000)).json();
+      const del = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${existing.id}`, { method: "DELETE", headers }, 15000)).json();
       if (!del.success) throw new Error(`删除旧 KV 失败: ${JSON.stringify(del.errors)}`);
-      const create = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/storage/kv/namespaces`, { method: "POST", headers, body: JSON.stringify({ title: targetKvName }) }, 15000)).json();
+      const create = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces`, { method: "POST", headers, body: JSON.stringify({ title: targetKvName }) }, 15000)).json();
       if (!create.success) throw new Error(`创建 KV 失败: ${JSON.stringify(create.errors)}`);
       return create.result.id;
     }
   } else {
     log(`[提示] 未找到同名 KV [${targetKvName}]，新建...`);
-    const create = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/storage/kv/namespaces`, { method: "POST", headers, body: JSON.stringify({ title: targetKvName }) }, 15000)).json();
+    const create = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces`, { method: "POST", headers, body: JSON.stringify({ title: targetKvName }) }, 15000)).json();
     if (!create.success) {
       if (create.errors && create.errors.some(e => e.code === 10014)) {
         log(`[提示] 检测到同名 KV 已存在，正在重新定位并复用...`);
@@ -990,7 +990,7 @@ async function resolveKvNamespaceId(accountId, headers, targetKvName, kvAction, 
 async function getWorkersSubdomain(accountId, headers) {
   try {
     const res = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/workers/subdomain`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`,
       { headers },
       10000
     );
@@ -1006,7 +1006,7 @@ async function getWorkersSubdomain(accountId, headers) {
 async function fetchWorkerBoundCustomDomains(accountId, headers, workerName) {
   try {
     const res = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/workers/domains`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/domains`,
       { headers },
       12000
     );
@@ -1024,7 +1024,7 @@ async function fetchWorkerBoundCustomDomains(accountId, headers, workerName) {
 async function fetchPagesBoundCustomDomains(accountId, headers, projectName, fallbackDomains = []) {
   try {
     const res = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/pages/projects/${projectName}/domains`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/domains`,
       { headers },
       12000
     );
@@ -1056,7 +1056,7 @@ async function configureWorkerDevDomain(accountId, headers, workerName, enableCf
   log(`[CF域名] 正在${enableCfDomain ? '开启' : '关闭'} Worker [${workerName}] 的 workers.dev (Production: ${enableCfDomain ? '开启' : '关闭'}, Preview: 关闭)...`);
   try {
     const res = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/workers/scripts/${workerName}/subdomain`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/subdomain`,
       {
         method: "POST",
         headers,
@@ -1118,7 +1118,7 @@ async function bindWorkerCustomDomain(accountId, headers, workerName, hostname, 
     }
 
     const domRes = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/workers/domains`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/domains`,
       {
         method: "PUT",
         headers,
@@ -1155,7 +1155,7 @@ async function bindPagesCustomDomain(accountId, headers, projectName, hostname, 
   log(`[附加] 正在为 Pages [${projectName}] 绑定自定义域: ${cleanHost}...`);
   try {
     const domRes = await fetchWithTimeout(
-      `https://api.cloudflare.com/client/v4/system/${accountId}/pages/projects/${projectName}/domains`,
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/domains`,
       {
         method: "POST",
         headers,
@@ -1418,7 +1418,7 @@ async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl
     log(`[2/4] 检查并处理原有配置(KV/ENV)...`);
     try {
       const get = await fetchWithTimeout(
-        `https://api.cloudflare.com/client/v4/system/${accountId}/workers/scripts/${workerName}/bindings`,
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/bindings`,
         { headers },
         15000
       );
@@ -1548,7 +1548,7 @@ async function deployWorkerCore(accountId, apiToken, kvName, workerName, codeUrl
     if (isESM) form.append("_worker.js", blob, "_worker.js"); else form.append("script", blob);
 
     log(`[4/4] 提交部署 Worker [${workerName}]...`);
-    const dep = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/workers/scripts/${workerName}`, { method: "PUT", headers: { "Authorization": `Bearer ${apiToken}` }, body: form }, 20000)).json();
+    const dep = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}`, { method: "PUT", headers: { "Authorization": `Bearer ${apiToken}` }, body: form }, 20000)).json();
     if (!dep.success) throw new Error(`部署失败: ${JSON.stringify(dep.errors)}`);
     log(`[成功] 部署完成`);
 
@@ -1704,7 +1704,7 @@ async function syncAndApplyPagesConfig(accountId, apiToken, projectName, kvName,
     let projData = existingProjData;
     if (!projData) {
       log(`  - 拉取当前 Pages 项目配置...`);
-      const projRes = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/pages/projects/${projectName}`, { headers }, 15000);
+      const projRes = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}`, { headers }, 15000);
       if (!projRes.ok) throw new Error(`获取 Pages 项目信息失败`);
       projData = await projRes.json();
     }
@@ -1805,7 +1805,7 @@ async function syncAndApplyPagesConfig(accountId, apiToken, projectName, kvName,
         updatePayload.deployment_configs.preview.env_vars = envVarsPrev;
       }
 
-      const updateRes = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/pages/projects/${projectName}`, {
+      const updateRes = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}`, {
         method: "PATCH", headers, body: JSON.stringify(updatePayload)
       }, 15000);
 
@@ -1863,10 +1863,10 @@ async function deployPagesCore(accountId, apiToken, kvName, projectName, zipUrl,
     log(`[3/6] 检查项目...`);
     let targetBranch = "main";
     let existingProjData = null;
-    const check = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/pages/projects/${projectName}`, { headers }, 30000);
+    const check = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}`, { headers }, 30000);
 
     if (check.status === 404) {
-      const create = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/pages/projects`, { method: "POST", headers, body: JSON.stringify({ name: projectName, production_branch: "main" }) }, 30000)).json();
+      const create = await (await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects`, { method: "POST", headers, body: JSON.stringify({ name: projectName, production_branch: "main" }) }, 30000)).json();
       if (!create.success) throw new Error(`创建失败: ${JSON.stringify(create.errors)}`);
       if (create.result && create.result.subdomain) actualDomain = create.result.subdomain;
       existingProjData = create;
@@ -1919,7 +1919,7 @@ async function deployPagesCore(accountId, apiToken, kvName, projectName, zipUrl,
 
     if (workerFile) form.append("_worker.js", new Blob([workerFile.data], { type: "application/javascript+module" }), "_worker.js");
 
-    const deployRes = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/system/${accountId}/pages/projects/${projectName}/deployments`, { method: "POST", headers: { "Authorization": `Bearer ${apiToken}` }, body: form }, 60000);
+    const deployRes = await fetchWithTimeout(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/deployments`, { method: "POST", headers: { "Authorization": `Bearer ${apiToken}` }, body: form }, 60000);
     const deployData = await deployRes.json();
     if (!deployData.success) {
       throw new Error(`部署失败: ${JSON.stringify(deployData.errors || deployData)}`);
@@ -2295,7 +2295,7 @@ async function handlePostAccount(request, env) {
       const oldIdx = data.accounts.findIndex(a => a.identifier === originalId);
       const targetIdx = data.accounts.findIndex(a => a.identifier === body.identifier);
       if (targetIdx >= 0 && targetIdx !== oldIdx) {
-        return new Response(JSON.stringify({ success: false, error: "服务器标识名称已存在，请使用其他名称" }), { status: 400, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: "组标识名称已存在，请使用其他名称" }), { status: 400, headers: { "Content-Type": "application/json" } });
       }
       delete body.originalIdentifier;
       if (oldIdx >= 0) {
@@ -2494,11 +2494,11 @@ function renderPageHeader(titleHtml) {
 function renderNavAndFooter(activeKey) {
   const navItems = [
     { key: "projects", href: "/", label: "📦 项目部署" },
-    { key: "dashboard", href: "/servers", label: "☣️ 机房部署" },
-    { key: "single", href: "/manual", label: "🚀 单独部署" },
-    { key: "autodeploy", href: "/automatic", label: "⚡ 自动部署" },
+    { key: "dashboard", href: "/dashboard", label: "☣️ 机房部署" },
+    { key: "single", href: "/single", label: "🚀 单独部署" },
+    { key: "autodeploy", href: "/autodeploy", label: "⚡ 自动部署" },
     { key: "records", href: "/records", label: "📋 部署记录" },
-    { key: "accounts", href: "/system", label: "⚙️ 系统设置" },
+    { key: "accounts", href: "/accounts", label: "⚙️ 系统设置" },
     { key: "logout", href: "/logout", label: "🚪 退出登录", danger: true }
   ];
   const linksHtml = navItems.map(item => {
@@ -2548,7 +2548,7 @@ function renderCommonModals() {
       </div>
 
       <div class="guide-section">
-        <h4>三、☣️ 机房部署页面（/servers）</h4>
+        <h4>三、☣️ 机房部署页面（/dashboard）</h4>
         <ul>
           <li><strong>页面定位</strong>：以“服务器组（机房）”为核心维度管理单个 Cloudflare 账号下的全量部署，适合对某一机房集中下发整组或多项服务。</li>
           <li><strong>24 小时 Cloudflare 请求额度进度条</strong>：当服务器组开启“显示用量”开关时，卡片顶部会调用 Cloudflare GraphQL 接口统计近 24 小时 Workers 与 Pages 总请求量，并以进度条直观展示已用额度与 <code>100,000</code> 日限额的占比。</li>
@@ -2560,7 +2560,7 @@ function renderCommonModals() {
       </div>
 
       <div class="guide-section">
-        <h4>四、🚀 单独部署页面（/manual）</h4>
+        <h4>四、🚀 单独部署页面（/single）</h4>
         <ul>
           <li><strong>页面定位</strong>：面向临时测试或一次性发版，无需提前在系统设置中创建服务器组或项目模板即可独立完成部署。</li>
           <li><strong>服务器凭据快速回填</strong>：支持手动输入 32 位 <code>Account ID</code> 与 <code>API Token</code>，也可直接从顶部已保存的服务器组下拉框中选择账号自动填充凭据。</li>
@@ -2570,7 +2570,7 @@ function renderCommonModals() {
       </div>
 
       <div class="guide-section">
-        <h4>五、⚡ 自动部署页面（/automatic）</h4>
+        <h4>五、⚡ 自动部署页面（/autodeploy）</h4>
         <ul>
           <li><strong>页面定位</strong>：监控 GitHub 或远程源码/ZIP 文件变化，当上游文件更新时自动向绑定的服务器组重新部署，实现无人值守持续同步。</li>
           <li><strong>任务勾选与指纹基线初始化</strong>：在页面中勾选需要托管的 Worker/Pages 项目及对应的目标服务器组，点击“设置自动部署”保存规则；系统会立即拉取各任务源码并计算 SHA-256 指纹作为初始基线（Worker 统一换行符 <code>\r\n</code>→<code>\n</code> 后计算；Pages 解压 ZIP 后按文件路径排序，综合各文件大小与 SHA-256 清单计算总指纹）。</li>
@@ -2585,15 +2585,15 @@ function renderCommonModals() {
             <br>• <strong>关键词搜索与状态筛选</strong>：输入关键字可检索项目名、服务器、部署方式、时间、域名及详情内容；下拉框可按“全部状态 / 成功 / 失败 / 进行中”过滤。
             <br>• <strong>每页条数切换</strong>：支持 <code>10条 / 20条 / 50条 / 100条 / 全部</code> 即时切换（初始值读取系统设置的默认每页条数）。
             <br>• <strong>数据导出</strong>：点击“📤 导出 JSON”下载当前筛选结果的中文化 JSON 文件；点击“📊 导出 XLSX”自动加载 SheetJS 并生成 Excel 表格下载。</li>
-          <li><strong>标签式记录列表与展开详情卡片</strong>：每条记录默认以紧凑标签栏展示序号、部署时间、项目名、触发来源（如手动部署、自动部署、API 调用）、状态、服务器标识、部署方式与域名；点击任意记录条可展开详情网格（所有字段自动映射为中文名称，KV、环境变量与日志排在底部并自适应宽行），点击“📋 复制详情”可一键复制整条记录的中文化 JSON。</li>
+          <li><strong>标签式记录列表与展开详情卡片</strong>：每条记录默认以紧凑标签栏展示序号、部署时间、项目名、触发来源（如手动部署、自动部署、API 调用）、状态、服务器组标识、部署方式与域名；点击任意记录条可展开详情网格（所有字段自动映射为中文名称，KV、环境变量与日志排在底部并自适应宽行），点击“📋 复制详情”可一键复制整条记录的中文化 JSON。</li>
         </ul>
       </div>
 
       <div class="guide-section">
-        <h4>七、⚙️ 系统设置页面（/system）各设置卡片详解</h4>
+        <h4>七、⚙️ 系统设置页面（/accounts）各设置卡片详解</h4>
         <ul>
           <li><strong>1. 服务器组设置卡片</strong>：
-            <br>• <strong>基础与认证参数</strong>：<code>服务器标识名称</code>（必填唯一标识）、<code>服务器说明</code>、<code>Account ID</code>（32 位必填）、CF 账号/密码/邮箱密码（支持明文切换）及 <code>Global API Key</code>（可选）。
+            <br>• <strong>基础与认证参数</strong>：<code>组标识名称</code>（必填唯一标识）、<code>组说明</code>、<code>Account ID</code>（32 位必填）、CF 账号/密码/邮箱密码（支持明文切换）及 <code>Global API Key</code>（可选）。
             <br>• <strong>API Token 区</strong>：支持添加多个 Token、调整上下顺序并单选标记“使用”，部署与用量查询自动调用当前生效 Token。
             <br>• <strong>域名与 CF 域名开关</strong>：在“绑定的域名区”维护根域名并勾选“显示”后，可在“域名设置”中勾选为“使用”（未勾选为“备用”），部署带子域名的项目时自动拼接为 <code>子域名.根域名</code> 并绑定；勾选 <code>CF域名</code> 时开启 Worker 的 <code>workers.dev</code>（Production 开、Preview 关），关闭则禁用。
             <br>• <strong>关联与显示开关</strong>：配置默认组环境变量、附加项目分组/Worker/Pages；<code>显示</code> 控制是否在机房部署页展示该组，<code>显示用量</code> 控制是否拉取 24 小时请求额度进度条。</li>
@@ -2657,7 +2657,7 @@ const GLOBAL_SCRIPT = `
     if (vBtn) {
       let cachedAccs = [];
       let cachedWProjs = [];
-      fetch('/api/system').then(r => r.json()).then(d => {
+      fetch('/api/accounts').then(r => r.json()).then(d => {
         if (d.success) {
           cachedAccs = d.accounts || [];
           cachedWProjs = d.workerProjects || [];
@@ -3512,7 +3512,7 @@ function getProjectDeployPage() {
       });
 
       async function initProjectDeploy() {
-        const res = await fetch('/api/system');
+        const res = await fetch('/api/accounts');
         const data = await res.json();
         if (data.success) {
           allAccounts = data.accounts || [];
@@ -3653,7 +3653,7 @@ function getDashboardPage() {
     }
 
     async function loadAccounts() {
-      const res = await fetch('/api/system');
+      const res = await fetch('/api/accounts');
       const data = await res.json();
       if (data.success) {
         allAccounts = data.accounts || [];
@@ -4433,7 +4433,7 @@ function getSingleDeployPage() {
       const sel = document.getElementById('savedServerSelect');
       if (!sel) return;
       try {
-        const res = await fetch('/api/system');
+        const res = await fetch('/api/accounts');
         const data = await res.json();
         if (!data.success || !Array.isArray(data.accounts)) return;
 
@@ -4479,7 +4479,7 @@ function getSingleDeployPage() {
 </body></html>`;
 }
 
-// ==================== 自动部署页面（/automatic） ====================
+// ==================== 自动部署页面（/autodeploy） ====================
 function getAutoDeployPage() {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"><title>自动部署 - Cloudflare 部署工具</title><style>${GLOBAL_STYLE}
     .status-banner {
@@ -5134,7 +5134,7 @@ function getAutoDeployPage() {
         output.scrollTop = output.scrollHeight;
 
         try {
-          const res = await fetch('/api/automatic', {
+          const res = await fetch('/api/autodeploy', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tasks })
@@ -5167,7 +5167,7 @@ function getAutoDeployPage() {
         output.value = '正在立即执行一次源码侦测...\\n';
         output.scrollTop = output.scrollHeight;
         try {
-          const res = await fetch('/api/automatic/run', { method: 'POST' });
+          const res = await fetch('/api/autodeploy/run', { method: 'POST' });
           const data = await res.json();
           output.value += (data.logs || []).join('\\n') + '\\n';
           await initAutoDeployPage();
@@ -5180,7 +5180,7 @@ function getAutoDeployPage() {
       });
 
       async function initAutoDeployPage() {
-        const [accRes, autoRes] = await Promise.all([fetch('/api/system'), fetch('/api/automatic')]);
+        const [accRes, autoRes] = await Promise.all([fetch('/api/accounts'), fetch('/api/autodeploy')]);
         const accData = await accRes.json();
         const autoData = await autoRes.json();
         if (accData.success) {
@@ -5522,14 +5522,14 @@ function getAccountsPage() {
     <div class="modal-content">
       <h3 id="modalTitle" style="margin-bottom:14px; font-size:16px;">编辑服务器组</h3>
 
-      <!-- 服务器标识名称 + 服务器说明，两者平分宽度，不收起 -->
+      <!-- 组标识名称 + 组说明，两者平分宽度，不收起 -->
       <div class="id-desc-grid">
         <div class="form-group" style="margin-bottom:0;">
-          <label>服务器标识名称</label>
+          <label>组标识名称</label>
           <input type="text" id="editIdentifier" placeholder="任意自定义名称">
         </div>
         <div class="form-group" style="margin-bottom:0;">
-          <label>服务器说明</label>
+          <label>组说明</label>
           <input type="text" id="editDescription" placeholder="例如：主力节点 / 备用账号">
         </div>
       </div>
@@ -6009,7 +6009,7 @@ function getAccountsPage() {
     async function persistAccountsBatch(identifiersToUpdate) {
       const targets = accounts.filter(a => identifiersToUpdate.includes(a.identifier));
       for (const acc of targets) {
-        await fetch('/api/system', {
+        await fetch('/api/accounts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...acc, originalIdentifier: acc.identifier })
@@ -6041,7 +6041,7 @@ function getAccountsPage() {
       if (isNaN(mins) || mins < 1) mins = 30;
       document.getElementById('autoDetectIntervalInput').value = mins;
 
-      const res = await fetch('/api/automatic/settings', {
+      const res = await fetch('/api/autodeploy/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled, intervalMinutes: mins })
@@ -6074,8 +6074,8 @@ function getAccountsPage() {
 
     async function loadAccounts() {
       const [accRes, autoRes] = await Promise.all([
-        fetch('/api/system'),
-        fetch('/api/automatic').catch(() => null)
+        fetch('/api/accounts'),
+        fetch('/api/autodeploy').catch(() => null)
       ]);
       const data = await accRes.json();
       if (data.success) {
@@ -6112,7 +6112,7 @@ function getAccountsPage() {
     }
 
     async function saveAccountsOrder() {
-      await fetch('/api/system/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accounts }) });
+      await fetch('/api/accounts/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accounts }) });
       renderAccounts();
     }
 
@@ -6234,7 +6234,7 @@ function getAccountsPage() {
       document.querySelectorAll('.move-acc-down').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); if (moveArrItem(accounts, parseInt(b.dataset.idx), 1)) saveAccountsOrder(); }));
       document.querySelectorAll('.edit-btn').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openEditAccount(b.dataset.id); }));
       document.querySelectorAll('.delete-btn').forEach(b => b.addEventListener('click', async e => {
-        e.stopPropagation(); if (confirm('删除服务器组 ' + b.dataset.id + '？')) { await fetch('/api/system?identifier=' + encodeURIComponent(b.dataset.id), { method: 'DELETE' }); loadAccounts(); }
+        e.stopPropagation(); if (confirm('删除服务器组 ' + b.dataset.id + '？')) { await fetch('/api/accounts?identifier=' + encodeURIComponent(b.dataset.id), { method: 'DELETE' }); loadAccounts(); }
       }));
     }
 
@@ -6815,12 +6815,12 @@ function getAccountsPage() {
     /* 备份恢复逻辑 */
     document.getElementById('btnBackup').addEventListener('click', async () => {
       if (!confirm('备份当前所有配置到 KV？')) return;
-      const data = await (await fetch('/api/system/backup', { method: 'POST' })).json();
+      const data = await (await fetch('/api/accounts/backup', { method: 'POST' })).json();
       alert(data.success ? '✅ 成功！文件名: ' + data.key : '❌ 失败');
     });
-    document.getElementById('btnExport').addEventListener('click', () => window.location.href = '/api/system/export');
+    document.getElementById('btnExport').addEventListener('click', () => window.location.href = '/api/accounts/export');
     document.getElementById('btnShowRestore').addEventListener('click', async () => {
-      const data = await (await fetch('/api/system/backup')).json();
+      const data = await (await fetch('/api/accounts/backup')).json();
       if (!data.success || !data.backups.length) return alert('未找到备份');
       const sel = document.getElementById('backupSelect'); sel.innerHTML = '';
       data.backups.sort().reverse().forEach(b => sel.appendChild(new Option(b, b)));
@@ -6828,7 +6828,7 @@ function getAccountsPage() {
     });
     document.getElementById('btnConfirmRestore').addEventListener('click', async () => {
       const key = document.getElementById('backupSelect').value; if (!key || !confirm('将覆盖所有配置！确认？')) return;
-      const data = await (await fetch('/api/system/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })).json();
+      const data = await (await fetch('/api/accounts/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })).json();
       if (data.success) { alert('✅ 恢复成功'); document.getElementById('restoreModal').classList.remove('active'); loadAccounts(); }
     });
     document.getElementById('btnCancelRestore').addEventListener('click', () => document.getElementById('restoreModal').classList.remove('active'));
@@ -6840,7 +6840,7 @@ function getAccountsPage() {
         try {
           const json = JSON.parse(e.target.result);
           if (!confirm('将导入并覆盖配置！确认？')) return;
-          const data = await (await fetch('/api/system/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) })).json();
+          const data = await (await fetch('/api/accounts/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) })).json();
           if (data.success) { alert('✅ 导入成功'); loadAccounts(); } else alert('❌ 失败');
         } catch (err) { alert('⚠️ JSON 解析失败'); }
         document.getElementById('importFile').value = '';
@@ -7360,7 +7360,7 @@ function getAccountsPage() {
       const domainSummary = selectedDomains.join(', ');
 
       const cfDomain = document.getElementById('editCfDomain').checked;
-      if (!identifier || !accountId || !token) return alert('服务器标识名称、Account ID 和 API Token 不能为空');
+      if (!identifier || !accountId || !token) return alert('组标识名称、Account ID 和 API Token 不能为空');
 
       const getEnvs = (cid) => Array.from(document.querySelectorAll('#' + cid + ' .env-row-item')).map(el => ({
         name: el.querySelector('.e-name').value.trim(),
@@ -7400,7 +7400,7 @@ function getAccountsPage() {
         attachedPages: Array.from(pSet)
       };
 
-      const data = await (await fetch('/api/system', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })).json();
+      const data = await (await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })).json();
       if (data.success) {
         document.getElementById('editModal').classList.remove('active');
         setZoneExpanded('zone1Body', true);
@@ -7702,7 +7702,7 @@ function getAccountsPage() {
 
         clearBtn.disabled = true;
         try {
-          const res = await fetch('/api/automatic', { method: 'DELETE' });
+          const res = await fetch('/api/autodeploy', { method: 'DELETE' });
           const data = await res.json();
           if (data.success) {
             alert('✅ 已清除全部自动部署计划！');
