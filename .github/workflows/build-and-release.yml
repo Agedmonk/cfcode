@@ -42,36 +42,60 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
 
+          extract_version() {
+            local file=$1
+            grep -oP 'const[[:space:]]+CURRENT_VERSION[[:space:]]*=[[:space:]]*["'\'']\K[^"'\'']+' "$file" | head -n 1
+          }
+
           # 1. install.js 版本同步
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] || echo "$CHANGED" | grep -qw "install.js"; then
             JS_FILE="install.js"
             if [ -f "$JS_FILE" ]; then
-              EXTRACTED_VERSION=$(grep -oP 'const CURRENT_VERSION\s*=\s*"\K[^"]+' "$JS_FILE" | head -n 1)
-              if [ -n "$EXTRACTED_VERSION" ]; then
-                echo "成功提取 install.js 版本号: $EXTRACTED_VERSION"
-                echo "{\"version\": \"$EXTRACTED_VERSION\"}" > version.json
-                zip -q install.zip install.js
-                git add version.json install.zip
+              EXTRACTED_VERSION=$(extract_version "$JS_FILE")
+              if [ -z "$EXTRACTED_VERSION" ]; then
+                echo "错误: 在 $JS_FILE 中找不到 CURRENT_VERSION"
+                exit 1
               fi
+              echo "成功提取 install.js 版本号: $EXTRACTED_VERSION"
+              echo "{\"version\": \"$EXTRACTED_VERSION\"}" > version.json
+              zip -q install.zip install.js
+              git add version.json install.zip
             fi
           fi
 
-          # 2. setup_main.js 版本提取 -> version_setup.json & 回写 setup_js.js
+          # 2. setup_main.js 版本提取 -> version_setup.json & 回写 setup_js.js + 断言校验
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] || echo "$CHANGED" | grep -qw "setup_main.js"; then
             SETUP_MAIN="setup_main.js"
             SETUP_JS="setup_js.js"
-            if [ -f "$SETUP_MAIN" ]; then
-              SETUP_VERSION=$(grep -oP 'const CURRENT_VERSION\s*=\s*"\K[^"]+' "$SETUP_MAIN" | head -n 1)
-              if [ -n "$SETUP_VERSION" ]; then
-                echo "成功提取 setup_main.js 版本号: $SETUP_VERSION"
-                echo "{\"version\": \"$SETUP_VERSION\"}" > version_setup.json
-                if [ -f "$SETUP_JS" ]; then
-                  sed -i -E "s|(const[[:space:]]+CURRENT_VERSION[[:space:]]*=[[:space:]]*\")[^\"]*(\")|\1${SETUP_VERSION}\2|g" "$SETUP_JS"
-                  git add version_setup.json "$SETUP_JS"
-                else
-                  git add version_setup.json
-                fi
+            if [ ! -f "$SETUP_MAIN" ]; then
+              echo "错误: 找不到文件 $SETUP_MAIN"
+              exit 1
+            fi
+
+            SETUP_VERSION=$(extract_version "$SETUP_MAIN")
+            if [ -z "$SETUP_VERSION" ]; then
+              echo "错误: 在 $SETUP_MAIN 中找不到 CURRENT_VERSION"
+              exit 1
+            fi
+
+            echo "成功提取 setup_main.js 版本号: $SETUP_VERSION"
+            echo "{\"version\": \"$SETUP_VERSION\"}" > version_setup.json
+
+            if [ -f "$SETUP_JS" ]; then
+              sed -i -E "s|(const[[:space:]]+CURRENT_VERSION[[:space:]]*=[[:space:]]*[\"'])[^\"']*([\"'])|\1${SETUP_VERSION}\2|g" "$SETUP_JS"
+
+              # 断言校验：确保 setup_js.js 的 CURRENT_VERSION 与 setup_main.js 完全一致
+              SETUP_JS_VERSION=$(extract_version "$SETUP_JS")
+              if [ "$SETUP_JS_VERSION" != "$SETUP_VERSION" ]; then
+                echo "❌ 版本校验失败: $SETUP_JS 的 CURRENT_VERSION (${SETUP_JS_VERSION:-空}) 与 $SETUP_MAIN ($SETUP_VERSION) 不一致"
+                exit 1
               fi
+              echo "✅ 校验通过: $SETUP_JS 的 CURRENT_VERSION 已同步为 $SETUP_JS_VERSION"
+
+              git add version_setup.json "$SETUP_JS"
+            else
+              echo "错误: 未找到 $SETUP_JS，无法完成版本同步校验"
+              exit 1
             fi
           fi
 
@@ -198,7 +222,6 @@ jobs:
           rm -rf "$WORK_DIR"
           git clone --depth 1 "https://x-access-token:${PAT}@github.com/${TARGET_REPO}.git" "$WORK_DIR"
 
-          # 同步所有根目录及子目录的 .js / .json / .zip（排除临时目录）
           rsync -a --prune-empty-dirs \
             --exclude='.git/' \
             --exclude='_public_sync_tmp/' \
@@ -226,24 +249,7 @@ jobs:
           cd ..
           rm -rf "$WORK_DIR"
 
-      - name: 发布 1/2：推送到【当前仓库】的 Release
-        if: steps.package.outputs.has_assets == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG_NAME="latest"
-          RELEASE_NAME="自动打包最新版本"
-
-          if ! gh release view $TAG_NAME &>/dev/null; then
-            gh release create $TAG_NAME $UPLOAD_LIST \
-              --title "$RELEASE_NAME" \
-              --notes "$RELEASE_NOTES"
-          else
-            gh release edit $TAG_NAME --title "$RELEASE_NAME" --notes "$RELEASE_NOTES"
-            gh release upload $TAG_NAME $UPLOAD_LIST --clobber
-          fi
-
-      - name: 发布 2/2：推送到【新建的 public 仓库】的 Release
+      - name: 发布到【public 仓库】的 Release
         if: steps.package.outputs.has_assets == 'true'
         env:
           GH_TOKEN: ${{ secrets.PAT }}
