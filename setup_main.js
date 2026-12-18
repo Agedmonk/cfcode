@@ -1,11 +1,11 @@
-const CURRENT_VERSION = "1.7.202612181530"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612181606"; // 当前版本号，置于顶部方便随时修改
 
 // ==================== 静态资源源地址（请自行修改） ====================
 // 三个 Worker 部署在同一主域的不同子域，页面引用均为同源，不存在跨域问题。
 // CSS 程序地址（子域 A，例如 https://css.example.com/style.css）
-const CSS_SOURCE_URL = "https://css.example.com/style.css";
+const CSS_SOURCE_URL = "https://setup.qingyuan.city/css";
 // JavaScript 程序地址（子域 B，例如 https://js.example.com/app.js）
-const JS_SOURCE_URL = "https://js.example.com/app.js";
+const JS_SOURCE_URL = "https://setup.qingyuan.city/js";
 // ================================================================
 
 // 按页面拼接带页面参数的静态资源地址
