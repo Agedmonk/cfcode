@@ -1,4 +1,4 @@
-const CURRENT_VERSION = "1.7.202612170200"; // 当前版本号，置于顶部方便随时修改
+const CURRENT_VERSION = "1.7.202612181330"; // 当前版本号，置于顶部方便随时修改
 
 export default {
   async fetch(request, env, ctx) {
@@ -2295,7 +2295,7 @@ async function handlePostAccount(request, env) {
       const oldIdx = data.accounts.findIndex(a => a.identifier === originalId);
       const targetIdx = data.accounts.findIndex(a => a.identifier === body.identifier);
       if (targetIdx >= 0 && targetIdx !== oldIdx) {
-        return new Response(JSON.stringify({ success: false, error: "组标识名称已存在，请使用其他名称" }), { status: 400, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: "服务器标识名称已存在，请使用其他名称" }), { status: 400, headers: { "Content-Type": "application/json" } });
       }
       delete body.originalIdentifier;
       if (oldIdx >= 0) {
@@ -2585,7 +2585,7 @@ function renderCommonModals() {
             <br>• <strong>关键词搜索与状态筛选</strong>：输入关键字可检索项目名、服务器、部署方式、时间、域名及详情内容；下拉框可按“全部状态 / 成功 / 失败 / 进行中”过滤。
             <br>• <strong>每页条数切换</strong>：支持 <code>10条 / 20条 / 50条 / 100条 / 全部</code> 即时切换（初始值读取系统设置的默认每页条数）。
             <br>• <strong>数据导出</strong>：点击“📤 导出 JSON”下载当前筛选结果的中文化 JSON 文件；点击“📊 导出 XLSX”自动加载 SheetJS 并生成 Excel 表格下载。</li>
-          <li><strong>标签式记录列表与展开详情卡片</strong>：每条记录默认以紧凑标签栏展示序号、部署时间、项目名、触发来源（如手动部署、自动部署、API 调用）、状态、服务器组标识、部署方式与域名；点击任意记录条可展开详情网格（所有字段自动映射为中文名称，KV、环境变量与日志排在底部并自适应宽行），点击“📋 复制详情”可一键复制整条记录的中文化 JSON。</li>
+          <li><strong>标签式记录列表与展开详情卡片</strong>：每条记录默认以紧凑标签栏展示序号、部署时间、项目名、触发来源（如手动部署、自动部署、API 调用）、状态、服务器标识、部署方式与域名；点击任意记录条可展开详情网格（所有字段自动映射为中文名称，KV、环境变量与日志排在底部并自适应宽行），点击“📋 复制详情”可一键复制整条记录的中文化 JSON。</li>
         </ul>
       </div>
 
@@ -2593,7 +2593,7 @@ function renderCommonModals() {
         <h4>七、⚙️ 系统设置页面（/accounts）各设置卡片详解</h4>
         <ul>
           <li><strong>1. 服务器组设置卡片</strong>：
-            <br>• <strong>基础与认证参数</strong>：<code>组标识名称</code>（必填唯一标识）、<code>组说明</code>、<code>Account ID</code>（32 位必填）、CF 账号/密码/邮箱密码（支持明文切换）及 <code>Global API Key</code>（可选）。
+            <br>• <strong>基础与认证参数</strong>：<code>服务器标识名称</code>（必填唯一标识）、<code>服务器说明</code>、<code>Account ID</code>（32 位必填）、CF 账号/密码/邮箱密码（支持明文切换）及 <code>Global API Key</code>（可选）。
             <br>• <strong>API Token 区</strong>：支持添加多个 Token、调整上下顺序并单选标记“使用”，部署与用量查询自动调用当前生效 Token。
             <br>• <strong>域名与 CF 域名开关</strong>：在“绑定的域名区”维护根域名并勾选“显示”后，可在“域名设置”中勾选为“使用”（未勾选为“备用”），部署带子域名的项目时自动拼接为 <code>子域名.根域名</code> 并绑定；勾选 <code>CF域名</code> 时开启 Worker 的 <code>workers.dev</code>（Production 开、Preview 关），关闭则禁用。
             <br>• <strong>关联与显示开关</strong>：配置默认组环境变量、附加项目分组/Worker/Pages；<code>显示</code> 控制是否在机房部署页展示该组，<code>显示用量</code> 控制是否拉取 24 小时请求额度进度条。</li>
@@ -5522,14 +5522,14 @@ function getAccountsPage() {
     <div class="modal-content">
       <h3 id="modalTitle" style="margin-bottom:14px; font-size:16px;">编辑服务器组</h3>
 
-      <!-- 组标识名称 + 组说明，两者平分宽度，不收起 -->
+      <!-- 服务器标识名称 + 服务器说明，两者平分宽度，不收起 -->
       <div class="id-desc-grid">
         <div class="form-group" style="margin-bottom:0;">
-          <label>组标识名称</label>
+          <label>服务器标识名称</label>
           <input type="text" id="editIdentifier" placeholder="任意自定义名称">
         </div>
         <div class="form-group" style="margin-bottom:0;">
-          <label>组说明</label>
+          <label>服务器说明</label>
           <input type="text" id="editDescription" placeholder="例如：主力节点 / 备用账号">
         </div>
       </div>
@@ -7360,7 +7360,7 @@ function getAccountsPage() {
       const domainSummary = selectedDomains.join(', ');
 
       const cfDomain = document.getElementById('editCfDomain').checked;
-      if (!identifier || !accountId || !token) return alert('组标识名称、Account ID 和 API Token 不能为空');
+      if (!identifier || !accountId || !token) return alert('服务器标识名称、Account ID 和 API Token 不能为空');
 
       const getEnvs = (cid) => Array.from(document.querySelectorAll('#' + cid + ' .env-row-item')).map(el => ({
         name: el.querySelector('.e-name').value.trim(),
