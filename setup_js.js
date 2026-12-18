@@ -1,7 +1,7 @@
 // ==================== Cloudflare 部署工具 - JavaScript 程序 ====================
 // 部署为独立 Worker 并绑定子域（例如 js.example.com），在主程序开头配置其地址。
 // 根据 ?p= 页面参数返回：全局脚本 + 对应页面的专属脚本，保证与原内联脚本完全一致。
-const CURRENT_VERSION = "1.7.202612181530"; // 与主程序版本号保持一致
+const CURRENT_VERSION = "1.7.202612181606"; // 与主程序版本号保持一致
 
 const ICONS = {
   up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
